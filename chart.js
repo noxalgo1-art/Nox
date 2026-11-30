@@ -953,8 +953,9 @@
     }
 
     drawRotatedLineWithTextGap(ctx, d, x1, y1, x2, y2, segX1, segY1, segX2, segY2) {
+      const isAlertLine = Boolean(d.isPriceAlert);
       const isSelected = d.id === this.selectedDrawingId;
-      const hasText = Boolean(isSelected && d.text && d.text.trim().length > 0);
+      const hasText = Boolean(d.text && d.text.trim().length > 0 && (!isAlertLine || isSelected));
       const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
       const weight = d.textBold !== false ? 'bold ' : '';
       const italic = d.textItalic ? 'italic ' : '';
@@ -1031,7 +1032,7 @@
     }
 
     drawBoxTextAligned(ctx, d, rx, ry, rw, rh) {
-      if (d.id !== this.selectedDrawingId || !d.text || !d.text.trim()) return;
+      if (!d.text || !d.text.trim()) return;
       const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
       const weight = d.textBold !== false ? 'bold ' : '';
       const italic = d.textItalic ? 'italic ' : '';
@@ -1419,6 +1420,7 @@
       const lw = d.width || 2;
       const dash = d.dash === 'dashed' ? [6, 4] : (d.dash === 'dotted' ? [2, 3] : []);
       const isSelected = d.id === this.selectedDrawingId;
+      const isAlertLine = Boolean(d.isPriceAlert);
 
       const { x1, y1, x2, y2, y3 } = this.getDrawingPointsPx(d);
       if (x1 === null || !isFinite(x1)) return;
@@ -1430,15 +1432,25 @@
 
       if (d.type === 'hline') {
         ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(W, y1); ctx.stroke();
-        // Show price tag only when line is tapped/selected
-        if (isSelected && d.p1 != null) {
+        // Tap-only text/price badge on Notification / Price Alert horizontal line
+        if (isAlertLine && isSelected) {
           ctx.setLineDash([]);
-          const tag = Number(d.p1).toFixed(meta.prec);
+          const fs = this.getScaledFontSize(d.fontSize || 10, 6, 22);
+          ctx.font = `bold ${fs}px monospace`;
+          const pxPart = d.p1 != null ? Number(d.p1).toFixed(meta.prec) : '';
+          const notePart = (d.text && d.text.trim()) ? d.text.trim() : '';
+          const tag = notePart ? `${notePart} (${pxPart})` : pxPart;
+          const boxW = Math.max(60, ctx.measureText(tag).width + 10);
           ctx.fillStyle = col;
-          ctx.fillRect(Math.max(4, W - 64), y1 - 9, 60, 18);
+          ctx.fillRect(Math.max(4, W - boxW - 4), y1 - 9, boxW, 18);
           ctx.fillStyle = '#FFFFFF';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(tag, Math.max(8, W - 60), y1 + 3);
+          ctx.fillText(tag, Math.max(8, W - boxW), y1 + 3);
+        } else if (!isAlertLine && d.text && d.text.trim()) {
+          ctx.setLineDash([]);
+          const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
+          ctx.font = `${d.textItalic ? 'italic ' : ''}${d.textBold !== false ? 'bold ' : ''}${fs}px sans-serif`;
+          ctx.fillStyle = d.textColor || col;
+          ctx.fillText(d.text.trim(), 10, y1 - 4);
         }
       } else if (d.type === 'hray') {
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(W, y1); ctx.stroke();
@@ -1480,7 +1492,7 @@
           ctx.fill();
           ctx.restore();
         }
-        if (isSelected && d.priceLabels && d.p1 != null && d.p2 != null) {
+        if (d.priceLabels && d.p1 != null && d.p2 != null) {
           ctx.save();
           ctx.setLineDash([]);
           const lblFs = this.getScaledFontSize(10, 5, 20);
@@ -1520,7 +1532,7 @@
         const rw = Math.max(4, Math.abs(x2 - x1)), rh = Math.max(4, Math.abs(y2 - y1));
         if (d.fillEnabled !== false) { ctx.fillStyle = fillCol; ctx.fillRect(rx, ry, rw, rh); }
         ctx.strokeRect(rx, ry, rw, rh);
-        if (isSelected && (d.type === 'measure' || d.type === 'daterange') && d.p1 != null && d.p2 != null) {
+        if ((d.type === 'measure' || d.type === 'daterange') && d.p1 != null && d.p2 != null) {
           const diff = d.p2 - d.p1;
           const pct = d.p1 ? ((diff / d.p1) * 100).toFixed(2) : '0.00';
           const mFs = this.getScaledFontSize(10, 5, 20);
@@ -1574,14 +1586,12 @@
         ctx.font = `bold ${fFs}px monospace`;
         lvls.forEach(l => {
           const ly = y1 + (y2 - y1) * l;
-          const pLvl = (isSelected && d.p1 != null && d.p2 != null)
+          const pLvl = (d.p1 != null && d.p2 != null)
             ? ` (${(d.p1 + (d.p2 - d.p1) * l).toFixed(meta.prec)})`
             : '';
           ctx.beginPath(); ctx.moveTo(lx1, ly); ctx.lineTo(lx2, ly); ctx.stroke();
-          if (isSelected) {
-            ctx.fillStyle = col;
-            ctx.fillText(`${l}${pLvl}`, lx1 + 4, ly - 2);
-          }
+          ctx.fillStyle = col;
+          ctx.fillText(`${l}${pLvl}`, lx1 + 4, ly - 2);
         });
       } else if (d.type === 'fibchannel') {
         const lvls = [0, 0.382, 0.5, 0.618, 1];
@@ -1748,18 +1758,18 @@
           ctx.font = `bold ${this.getScaledFontSize((Number(d.fontSize) || 13) + 4, 8, 34)}px sans-serif`;
           const symChar = d.type === 'arrowup' ? '▲' : (d.type === 'arrowdown' ? '▼' : '⚑');
           ctx.fillText(symChar, x1 - 5, y1 + 3);
-        } else if (isSelected && (d.type === 'callout' || d.type === 'pricelabel')) {
+        } else if (d.type === 'callout' || d.type === 'pricelabel') {
           ctx.fillStyle = col;
           ctx.fillRect(x1, y1 - fs - 2, ctx.measureText(lbl).width + 8, fs + 4);
           ctx.fillStyle = '#FFFFFF';
           ctx.fillText(lbl, x1 + 4, y1 - 1);
-        } else if (isSelected) {
+        } else if (d.type === 'text') {
           ctx.fillStyle = d.textColor || col;
           ctx.fillText(lbl, x1, y1);
         }
       }
 
-      if (isSelected && d.text && !SINGLE_PT_TOOLS.has(d.type) && !['trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel', 'rect', 'measure', 'daterange'].includes(d.type)) {
+      if (d.text && !SINGLE_PT_TOOLS.has(d.type) && !['trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel', 'rect', 'measure', 'daterange'].includes(d.type)) {
         ctx.setLineDash([]);
         const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
         const weight = d.textBold !== false ? 'bold ' : '';
