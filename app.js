@@ -41,6 +41,42 @@
 
   window.__TV_PENDING_ALERT_MODE = false;
 
+  function applyNoxAlgoMonogramLogo() {
+    const logoSrc = './noxalgo-logo.png';
+    ['#splashScreen', '#authScreen'].forEach((sel) => {
+      const root = document.querySelector(sel);
+      if (!root) return;
+      root.querySelectorAll('img, svg').forEach((node) => {
+        if (node.dataset.noxLogoApplied === '1') return;
+        if (node.closest('button, #googleSignInBtn')) return;
+        const rect = node.getBoundingClientRect ? node.getBoundingClientRect() : { width: 56, height: 56 };
+        const size = Math.max(44, Math.min(96, Math.round(rect.width || rect.height || 56)));
+
+        if (node.tagName === 'IMG') {
+          node.src = logoSrc;
+          node.alt = 'NoxAlgo';
+          node.style.width = size + 'px';
+          node.style.height = size + 'px';
+          node.style.objectFit = 'contain';
+          node.style.borderRadius = '12px';
+          node.style.background = '#000000';
+          node.style.display = 'block';
+          node.style.margin = '0 auto';
+          node.dataset.noxLogoApplied = '1';
+        } else if (node.tagName === 'SVG') {
+          if ((rect.width >= 24 && rect.height >= 24) || (node.parentElement?.className || '').toLowerCase().includes('logo')) {
+            const img = document.createElement('img');
+            img.src = logoSrc;
+            img.alt = 'NoxAlgo';
+            img.dataset.noxLogoApplied = '1';
+            img.style.cssText = `width:${size}px;height:${size}px;object-fit:contain;border-radius:12px;background:#000000;display:block;margin:0 auto;`;
+            node.replaceWith(img);
+          }
+        }
+      });
+    });
+  }
+
   function loadMultiWatchlistState() {
     const fallbackSyms = Array.isArray(TVStore.watchlist) && TVStore.watchlist.length
       ? [...TVStore.watchlist]
@@ -90,6 +126,54 @@
       localStorage.setItem(MULTI_WL_STORAGE_KEY, JSON.stringify(wlState));
     } catch (_) {}
   }
+
+  function resetAccountWatchlistsToDefault() {
+    const fallbackSyms = Array.isArray(TVStore.watchlist) && TVStore.watchlist.length
+      ? [...TVStore.watchlist]
+      : ['XAUUSD', 'BTCUSD', 'SOLUSD', 'ETHUSD', 'EURUSD', 'GBPUSD'];
+    wlState = {
+      activeId: 'wl_default',
+      lists: [{ id: 'wl_default', name: 'Watchlist', symbols: fallbackSyms }]
+    };
+    try { localStorage.setItem(MULTI_WL_STORAGE_KEY, JSON.stringify(wlState)); } catch (_) {}
+    syncActiveWatchlistToStore();
+  }
+
+  function applyAccountWatchlistsToUI() {
+    wlState = loadMultiWatchlistState();
+    syncActiveWatchlistToStore();
+    ensureWatchlistManagerUI();
+    renderWatchlist();
+    updateMiniWheelLabels();
+    updateMT5StatusBadges();
+  }
+
+  window.TVAccountWatchlists = {
+    exportState: () => JSON.parse(JSON.stringify(wlState)),
+    importState: (savedWl) => {
+      if (savedWl && Array.isArray(savedWl.lists) && savedWl.lists.length > 0) {
+        const cleanLists = savedWl.lists
+          .filter(l => l && l.id && l.name)
+          .map(l => ({
+            id: String(l.id),
+            name: String(l.name),
+            symbols: Array.isArray(l.symbols) ? [...l.symbols] : []
+          }));
+        if (cleanLists.length > 0) {
+          wlState = {
+            activeId: cleanLists.some(l => l.id === savedWl.activeId) ? savedWl.activeId : cleanLists[0].id,
+            lists: cleanLists
+          };
+          try { localStorage.setItem(MULTI_WL_STORAGE_KEY, JSON.stringify(wlState)); } catch (_) {}
+          syncActiveWatchlistToStore();
+          return;
+        }
+      }
+      resetAccountWatchlistsToDefault();
+    },
+    reset: () => resetAccountWatchlistsToDefault(),
+    refreshUI: () => applyAccountWatchlistsToUI()
+  };
 
   syncActiveWatchlistToStore();
 
@@ -252,6 +336,7 @@
   }
 
   function initFirstTimeGmailGate() {
+    applyNoxAlgoMonogramLogo();
     const authScreen = document.getElementById('authScreen');
     const appShell = document.getElementById('appShell');
     const errBox = document.getElementById('authErrorBox');
@@ -414,6 +499,7 @@
 
   async function unlockVerifiedWorkspace(firebaseUser) {
     try { await CloudSyncEngine.signInWithVerifiedUser(firebaseUser); } catch (_) {}
+    applyAccountWatchlistsToUI();
     hideSplashScreen();
     document.getElementById('authScreen')?.classList.add('hidden');
     document.getElementById('appShell')?.classList.remove('hidden');
@@ -436,11 +522,15 @@
       DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist());
       if (resume.activeNav && resume.activeNav !== 'chart') switchBottomNav(resume.activeNav, true);
     } else {
+      applyTheme(TVStore.theme, true, true);
+      setGridLayout(TVStore.layoutGrid || '1x1', true);
+      selectPane(TVStore.selectedPaneIdx || 0, false);
+      renderFavToolbar();
       setTimeout(() => {
         panes.forEach(p => {
           if (!p.el.classList.contains('hidden')) {
             p.resize();
-            if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
+            p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
           }
         });
       }, 40);
@@ -3707,6 +3797,7 @@
   }
 
   function enforceFrontOfScreenForActiveOverlays() {
+    applyNoxAlgoMonogramLogo();
     const colorPop = document.getElementById('tvColorPalettePopover');
     const tplPop = document.getElementById('toolTemplatesPopover');
     const hubDrawer = document.getElementById('slidingHubDrawer');
