@@ -46,20 +46,12 @@ jobs:
           cp index.html engine.js chart.js app.js styles.css firebase-config.js app/src/main/assets/www/
 
           python3 - << 'PY'
-          import glob, os
+          import os
           from PIL import Image, ImageDraw
 
-          candidates = []
-          for pattern in ['logo.png', '35314.png', '*.png', '*.jpg', '*.jpeg', '*.webp']:
-              for f in sorted(glob.glob(pattern)):
-                  if os.path.isfile(f) and f not in candidates:
-                      candidates.append(f)
-
-          if not candidates:
-              raise FileNotFoundError("Repository mein logo image (logo.png ya 35314.png) upload karein!")
-
-          src_path = candidates[0]
-          print("Using circle logo from:", src_path)
+          src_path = "35314.png"
+          if not os.path.isfile(src_path):
+              raise FileNotFoundError("35314.png repository ke root folder mein upload karein!")
 
           img = Image.open(src_path).convert("RGBA")
           w, h = img.size
@@ -68,8 +60,10 @@ jobs:
           top = (h - side) // 2
           img = img.crop((left, top, left + side, top + side))
 
-          inset = max(1, int(side * 0.012))
-          img = img.crop((inset, inset, side - inset, side - inset))
+          # App ke andar Splash aur Login screen ke liye logo.png
+          web_logo = img.resize((256, 256), Image.Resampling.LANCZOS)
+          web_logo.save("app/src/main/assets/www/logo.png", "PNG")
+          web_logo.save("app/src/main/assets/www/noxalgo-logo.png", "PNG")
 
           def save_circle_icon(out_path, target_size):
               os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -110,8 +104,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.noxalgo.supercharts"
-              android:versionCode="3"
-              android:versionName="1.2">
+              android:versionCode="6"
+              android:versionName="1.5">
 
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
