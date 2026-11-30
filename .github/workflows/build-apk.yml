@@ -22,18 +22,30 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Create Android WebView project & copy web files
+      - name: Install Android 34 Platform & Build Tools
         run: |
-          mkdir -p android-app/src/main/java/com/noxalgo/supercharts
-          mkdir -p android-app/src/main/res/layout
-          mkdir -p android-app/src/main/assets/www
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-          cp index.html engine.js chart.js app.js styles.css firebase-config.js android-app/src/main/assets/www/
+      - name: Build & Sign NoxAlgo Supercharts Pro APK
+        run: |
+          set -e
+          rm -rf app build NoxAlgo-Supercharts-Pro.apk
+          mkdir -p app/src/main/java/com/noxalgo/supercharts
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/assets/www
+          mkdir -p build/gen build/obj build/dex
 
-          cat << 'EOF' > android-app/src/main/AndroidManifest.xml
+          cp index.html engine.js chart.js app.js styles.css firebase-config.js app/src/main/assets/www/
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="com.noxalgo.supercharts">
+              package="com.noxalgo.supercharts"
+              android:versionCode="1"
+              android:versionName="1.0">
+
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -59,7 +71,7 @@ jobs:
           </manifest>
           EOF
 
-          cat << 'EOF' > android-app/src/main/res/layout/activity_main.xml
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
@@ -73,7 +85,7 @@ jobs:
           </FrameLayout>
           EOF
 
-          cat << 'EOF' > android-app/src/main/java/com/noxalgo/supercharts/MainActivity.java
+          cat << 'EOF' > app/src/main/java/com/noxalgo/supercharts/MainActivity.java
           package com.noxalgo.supercharts;
 
           import android.app.Activity;
@@ -98,6 +110,8 @@ jobs:
                   settings.setDatabaseEnabled(true);
                   settings.setAllowFileAccess(true);
                   settings.setAllowContentAccess(true);
+                  settings.setAllowFileAccessFromFileURLs(true);
+                  settings.setAllowUniversalAccessFromFileURLs(true);
                   settings.setMediaPlaybackRequiresUserGesture(false);
                   settings.setBuiltInZoomControls(false);
                   settings.setDisplayZoomControls(false);
@@ -119,72 +133,48 @@ jobs:
           }
           EOF
 
-          cat << 'EOF' > android-app/build.gradle
-          apply plugin: 'com.android.application'
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
 
-          android {
-              compileSdkVersion 34
+          "$BUILD_TOOLS/aapt2" compile --dir app/src/main/res -o build/res.zip
+          "$BUILD_TOOLS/aapt2" link \
+            -o build/unaligned.apk \
+            -I "$ANDROID_JAR" \
+            --manifest app/src/main/AndroidManifest.xml \
+            --java build/gen \
+            build/res.zip \
+            -A app/src/main/assets
 
-              defaultConfig {
-                  applicationId "com.noxalgo.supercharts"
-                  minSdkVersion 24
-                  targetSdkVersion 34
-                  versionCode 1
-                  versionName "1.0"
-              }
+          javac --release 11 \
+            -cp "$ANDROID_JAR" \
+            -d build/obj \
+            build/gen/com/noxalgo/supercharts/R.java \
+            app/src/main/java/com/noxalgo/supercharts/MainActivity.java
 
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                  }
-                  debug {
-                      minifyEnabled false
-                  }
-              }
+          "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 24 --output build/dex $(find build/obj -name "*.class")
+          (cd build/dex && zip -q ../unaligned.apk classes.dex)
 
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          EOF
+          "$BUILD_TOOLS/zipalign" -f -p 4 build/unaligned.apk build/aligned.apk
 
-          cat << 'EOF' > android-app/settings.gradle
-          rootProject.name = "NoxAlgoSuperchartsPro"
-          EOF
+          keytool -genkeypair -v \
+            -keystore build/debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Sunil Singh, OU=NoxAlgo, O=NoxAlgo, L=Punjab, S=PB, C=IN"
 
-          cat << 'EOF' > build.gradle
-          buildscript {
-            repositories {
-              google()
-              mavenCentral()
-            }
-            dependencies {
-              classpath "com.android.tools.build:gradle:8.2.2"
-            }
-          }
-          allprojects {
-            repositories {
-              google()
-              mavenCentral()
-            }
-          }
-          EOF
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks build/debug.keystore \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out NoxAlgo-Supercharts-Pro.apk \
+            build/aligned.apk
 
-          cat << 'EOF' > settings.gradle
-          rootProject.name = "NoxAlgoSuperchartsPro"
-          include ':android-app'
-          EOF
-
-      - name: Setup Gradle Wrapper & Build APK
-        run: |
-          gradle wrapper --gradle-version 8.5 --distribution-type all
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          "$BUILD_TOOLS/apksigner" verify NoxAlgo-Supercharts-Pro.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NoxAlgo-Supercharts-Pro-APK
-          path: android-app/build/outputs/apk/debug/android-app-debug.apk
- 
+          path: NoxAlgo-Supercharts-Pro.apk
