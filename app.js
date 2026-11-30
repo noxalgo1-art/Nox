@@ -1,0 +1,3793 @@
+/* ============================================================================
+   APP.JS — Supercharts Controller, Side-by-Side Drawings & Notifications Tab
+            (Instant Price Alert Line Registration, Candle Hit/Touch Trigger
+            With Sound & Alert Log, Tap-Only Price Tag on Horizontal Lines),
+            Attractive About Page With Sunil Singh Signature, Twelve Data API
+            Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable Wheel
+            Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme Sync,
+            Font Sizes 6 & 8, Color Palette OK Lock & Multi-Watchlist
+   ============================================================================ */
+
+(function () {
+  'use strict';
+
+  const {
+    TVStore,
+    TVFirebase,
+    CloudSyncEngine,
+    DataFeed,
+    MT5Engine,
+    SuperChartPane,
+    TVHistory,
+    exportPaneToCSV
+  } = window;
+
+  const GMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@gmail\.com$/i;
+  const BLOCKED_LOCAL_PARTS = new Set([
+    'test', 'testing', 'demo', 'dummy', 'fake', 'temp', 'example',
+    'admin', 'user', 'abc', 'abcd', '123', '1234', '12345', '123456',
+    'qwerty', 'asdf', 'djdj', 'djdjdj', 'djdjdjdj', 'xyz', 'none', 'null'
+  ]);
+  const DELETED_TPL_KEY = 'tvfb_deleted_tool_templates_v1';
+  const MULTI_WL_STORAGE_KEY = 'tvfb_multi_watchlists_v1';
+  const ALERT_LOGS_KEY = 'tvfb_triggered_alert_logs_v1';
+
+  let appBooted = false;
+  let authMode = 'login';
+  let wakeLockRef = null;
+  let activeSymCat = 'ALL';
+  let activeIndCat = 'ALL';
+  let symbolModalMode = 'switch';
+
+  window.__TV_PENDING_ALERT_MODE = false;
+
+  function loadMultiWatchlistState() {
+    const fallbackSyms = Array.isArray(TVStore.watchlist) && TVStore.watchlist.length
+      ? [...TVStore.watchlist]
+      : ['XAUUSD', 'BTCUSD', 'SOLUSD', 'ETHUSD', 'EURUSD', 'GBPUSD'];
+
+    try {
+      const raw = JSON.parse(localStorage.getItem(MULTI_WL_STORAGE_KEY) || 'null');
+      if (raw && Array.isArray(raw.lists) && raw.lists.length > 0) {
+        const cleanLists = raw.lists
+          .filter(l => l && l.id && l.name)
+          .map(l => ({
+            id: String(l.id),
+            name: String(l.name),
+            symbols: Array.isArray(l.symbols) ? [...l.symbols] : [...fallbackSyms]
+          }));
+        if (cleanLists.length > 0) {
+          const activeId = cleanLists.some(l => l.id === raw.activeId)
+            ? raw.activeId
+            : cleanLists[0].id;
+          return { activeId, lists: cleanLists };
+        }
+      }
+    } catch (_) {}
+
+    return {
+      activeId: 'wl_default',
+      lists: [{ id: 'wl_default', name: 'Watchlist', symbols: fallbackSyms }]
+    };
+  }
+
+  let wlState = loadMultiWatchlistState();
+
+  function getActiveWatchlistObj() {
+    let cur = wlState.lists.find(l => l.id === wlState.activeId);
+    if (!cur) {
+      cur = wlState.lists[0];
+      wlState.activeId = cur.id;
+    }
+    return cur;
+  }
+
+  function syncActiveWatchlistToStore() {
+    const active = getActiveWatchlistObj();
+    TVStore.watchlist = [...active.symbols];
+    TVStore.saveWatchlist();
+    try {
+      localStorage.setItem(MULTI_WL_STORAGE_KEY, JSON.stringify(wlState));
+    } catch (_) {}
+  }
+
+  syncActiveWatchlistToStore();
+
+  function loadDeletedTombstones() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(DELETED_TPL_KEY) || '[]');
+      return new Set(Array.isArray(arr) ? arr : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+
+  function saveDeletedTombstones(setObj) {
+    try {
+      localStorage.setItem(DELETED_TPL_KEY, JSON.stringify([...setObj]));
+    } catch (_) {}
+  }
+
+  const deletedTemplateTombstones = loadDeletedTombstones();
+
+  function makeTplTombstoneKey(toolType, tplName) {
+    return `${String(toolType || 'trend')}::${String(tplName || '')}`;
+  }
+
+  const savedSession = TVStore.getResumeState();
+  const sPanes = savedSession.panes || [];
+
+  const panes = [
+    new SuperChartPane(0, sPanes[0]?.sym || 'XAUUSD', sPanes[0]?.tf || '60'),
+    new SuperChartPane(1, sPanes[1]?.sym || 'EURUSD', sPanes[1]?.tf || '300'),
+    new SuperChartPane(2, sPanes[2]?.sym || 'BTCUSD', sPanes[2]?.tf || '300'),
+    new SuperChartPane(3, sPanes[3]?.sym || 'GBPUSD', sPanes[3]?.tf || '900')
+  ];
+
+  panes.forEach((p, idx) => {
+    if (sPanes[idx]?.chartStyle) p.chartStyle = sPanes[idx].chartStyle;
+    const selBtn = document.createElement('button');
+    selBtn.type = 'button';
+    selBtn.className = 'pane-select-btn';
+    selBtn.textContent = `#${idx + 1}`;
+    selBtn.title = `Select Chart ${idx + 1}`;
+    selBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      selectPane(idx, true);
+    };
+    p.el.appendChild(selBtn);
+  });
+  TVStore.panes = panes;
+
+  function activePane() {
+    return panes[TVStore.selectedPaneIdx] || panes[0];
+  }
+
+  function persistWorkspaceNow(navOverride = null) {
+    syncActiveWatchlistToStore();
+    TVStore.saveResumeState(navOverride);
+    TVStore.saveMT5();
+  }
+
+  function hapticTick(ms = 14) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch (_) {}
+  }
+
+  function playAlertSound() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
+      const now = ctx.currentTime;
+      const freqs = [880, 1174.66, 1567.98];
+      freqs.forEach((f, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + i * 0.12);
+        gain.gain.setValueAtTime(0.22, now + i * 0.12);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.12 + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.12);
+        osc.stop(now + i * 0.12 + 0.26);
+      });
+    } catch (_) {}
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    persistWorkspaceNow();
+    if (!document.hidden && appBooted) {
+      panes.forEach(p => {
+        if (!p.el.classList.contains('hidden')) {
+          p.resize();
+          if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
+        }
+      });
+    }
+  });
+
+  window.addEventListener('pagehide', () => persistWorkspaceNow());
+  window.addEventListener('beforeunload', () => persistWorkspaceNow());
+
+  const toastEl = document.getElementById('toastPill');
+  let toastTimer = null;
+
+  function showToast(msg, ms = 2400) {
+    if (!toastEl) return;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastEl.textContent = msg;
+    toastEl.style.display = 'block';
+    if (ms > 0) {
+      toastTimer = setTimeout(() => {
+        toastEl.style.display = 'none';
+      }, ms);
+    }
+  }
+
+  function closeAllPopovers() {
+    document.getElementById('tvColorPalettePopover')?.classList.remove('open');
+    document.getElementById('toolTemplatesPopover')?.classList.remove('open');
+  }
+
+  function closeAllSheetsAndModals() {
+    closeAllPopovers();
+    closeSlidingHub();
+    document.querySelectorAll('.sheet-backdrop, .modal-backdrop').forEach(el => {
+      el.classList.remove('open');
+    });
+  }
+
+  function hideSplashScreen() {
+    const splash = document.getElementById('splashScreen');
+    if (!splash || splash.classList.contains('hidden')) return;
+    splash.style.opacity = '0';
+    setTimeout(() => splash.classList.add('hidden'), 180);
+  }
+
+  function isGenuineGmail(email) {
+    const clean = String(email || '').trim().toLowerCase();
+    if (!GMAIL_REGEX.test(clean)) return false;
+    const local = clean.split('@')[0].replace(/\./g, '');
+    if (local.length < 4 || BLOCKED_LOCAL_PARTS.has(local) || /^(.)\1+$/.test(local)) return false;
+    return true;
+  }
+
+  function showVerifyStep(email) {
+    document.getElementById('authFormStep')?.classList.add('hidden');
+    document.getElementById('verifyEmailStep')?.classList.remove('hidden');
+    const targetEl = document.getElementById('verifyTargetEmail');
+    if (targetEl) targetEl.textContent = email;
+  }
+
+  function showAuthFormStep() {
+    document.getElementById('verifyEmailStep')?.classList.add('hidden');
+    document.getElementById('authFormStep')?.classList.remove('hidden');
+  }
+
+  function initFirstTimeGmailGate() {
+    const authScreen = document.getElementById('authScreen');
+    const appShell = document.getElementById('appShell');
+    const errBox = document.getElementById('authErrorBox');
+    const submitBtn = document.getElementById('authSubmitBtn');
+
+    document.querySelectorAll('.auth-tab').forEach(tab => {
+      tab.onclick = () => {
+        document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        authMode = tab.dataset.authMode;
+        document.getElementById('nameFieldWrap')?.classList.toggle('hidden', authMode !== 'signup');
+        if (submitBtn) {
+          submitBtn.textContent = authMode === 'signup'
+            ? 'Create Account & Send Gmail Verification'
+            : 'Sign In with Verified Gmail';
+        }
+        errBox?.classList.add('hidden');
+      };
+    });
+
+    const gmailForm = document.getElementById('gmailAuthForm');
+    if (gmailForm) {
+      gmailForm.onsubmit = async (e) => {
+        e.preventDefault();
+        errBox?.classList.add('hidden');
+
+        const email = (document.getElementById('authEmail')?.value || '').trim().toLowerCase();
+        const pass = document.getElementById('authPassword')?.value || '';
+        const fullName = (document.getElementById('authName')?.value || '').trim();
+
+        if (!isGenuineGmail(email)) {
+          if (errBox) { errBox.textContent = 'Enter a valid personal @gmail.com ID.'; errBox.classList.remove('hidden'); }
+          return;
+        }
+        if (pass.length < 6) {
+          if (errBox) { errBox.textContent = 'Password must be at least 6 characters.'; errBox.classList.remove('hidden'); }
+          return;
+        }
+        if (!TVFirebase?.auth) {
+          if (errBox) { errBox.textContent = 'Firebase Auth SDK failed to load.'; errBox.classList.remove('hidden'); }
+          return;
+        }
+
+        if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Connecting...'; }
+
+        try {
+          if (authMode === 'signup') {
+            const cred = await TVFirebase.auth.createUserWithEmailAndPassword(email, pass);
+            if (fullName) await cred.user.updateProfile({ displayName: fullName });
+            await cred.user.sendEmailVerification();
+            showVerifyStep(email);
+          } else {
+            const cred = await TVFirebase.auth.signInWithEmailAndPassword(email, pass);
+            await cred.user.reload();
+            if (!cred.user.emailVerified) {
+              try { await cred.user.sendEmailVerification(); } catch (_) {}
+              showVerifyStep(email);
+            }
+          }
+        } catch (err) {
+          if (errBox) { errBox.textContent = err.message || 'Authentication error.'; errBox.classList.remove('hidden'); }
+        } finally {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = authMode === 'signup'
+              ? 'Create Account & Send Gmail Verification'
+              : 'Sign In with Verified Gmail';
+          }
+        }
+      };
+    }
+
+    const googleBtn = document.getElementById('googleSignInBtn');
+    if (googleBtn) {
+      googleBtn.onclick = async () => {
+        errBox?.classList.add('hidden');
+        if (!TVFirebase?.auth || !TVFirebase?.googleProvider) {
+          if (errBox) { errBox.textContent = 'Google Sign-In unavailable. Use @gmail.com above.'; errBox.classList.remove('hidden'); }
+          return;
+        }
+        try {
+          await TVFirebase.auth.signInWithPopup(TVFirebase.googleProvider);
+        } catch (_) {
+          if (errBox) { errBox.textContent = 'Use your @gmail.com & password above to receive a verification email.'; errBox.classList.remove('hidden'); }
+          document.getElementById('authEmail')?.focus();
+        }
+      };
+    }
+
+    const checkBtn = document.getElementById('checkVerifiedBtn');
+    if (checkBtn) {
+      checkBtn.onclick = async () => {
+        const vErr = document.getElementById('verifyErrorBox');
+        vErr?.classList.add('hidden');
+        const user = TVFirebase.auth?.currentUser;
+        if (!user) return;
+        try {
+          await user.reload();
+          if (user.emailVerified) await unlockVerifiedWorkspace(user);
+          else if (vErr) { vErr.textContent = 'Not verified yet! Tap the link in your Gmail inbox first.'; vErr.classList.remove('hidden'); }
+        } catch (err) {
+          if (vErr) { vErr.textContent = err.message || 'Could not verify status.'; vErr.classList.remove('hidden'); }
+        }
+      };
+    }
+
+    const resendBtn = document.getElementById('resendVerifyBtn');
+    if (resendBtn) {
+      resendBtn.onclick = async () => {
+        const user = TVFirebase.auth?.currentUser;
+        if (!user) return;
+        try {
+          await user.sendEmailVerification();
+          showToast('Verification link resent to ' + user.email);
+        } catch (_) {
+          showToast('Please wait before resending.');
+        }
+      };
+    }
+
+    const changeBtn = document.getElementById('changeGmailBtn');
+    if (changeBtn) {
+      changeBtn.onclick = () => {
+        CloudSyncEngine.signOut();
+        showAuthFormStep();
+      };
+    }
+
+    setTimeout(hideSplashScreen, 1000);
+
+    if (TVFirebase?.auth) {
+      TVFirebase.auth.onAuthStateChanged(async (user) => {
+        hideSplashScreen();
+        if (user) {
+          try { await user.reload(); } catch (_) {}
+          const email = (user.email || '').toLowerCase();
+          if (!isGenuineGmail(email)) {
+            CloudSyncEngine.signOut();
+            authScreen?.classList.remove('hidden');
+            appShell?.classList.add('hidden');
+            return;
+          }
+          if (user.emailVerified) await unlockVerifiedWorkspace(user);
+          else {
+            authScreen?.classList.remove('hidden');
+            appShell?.classList.add('hidden');
+            showVerifyStep(email);
+          }
+        } else {
+          authScreen?.classList.remove('hidden');
+          appShell?.classList.add('hidden');
+          showAuthFormStep();
+        }
+      });
+    } else {
+      hideSplashScreen();
+      authScreen?.classList.remove('hidden');
+    }
+  }
+
+  async function unlockVerifiedWorkspace(firebaseUser) {
+    try { await CloudSyncEngine.signInWithVerifiedUser(firebaseUser); } catch (_) {}
+    hideSplashScreen();
+    document.getElementById('authScreen')?.classList.add('hidden');
+    document.getElementById('appShell')?.classList.remove('hidden');
+    updateSyncStatusUI('BASIC');
+    updateMT5StatusBadges();
+
+    if (!appBooted) {
+      appBooted = true;
+      const resume = TVStore.getResumeState();
+      applyTheme(TVStore.theme, true, true);
+      initUniversalMovableWidgets();
+      renderFavToolbar();
+      setGridLayout(resume.layoutGrid || '1x1', true);
+      selectPane(resume.selectedPaneIdx || 0, false);
+      panes[0].resize();
+      await panes[0].startFeed(true);
+      panes[0].resetPriceScale();
+      panes[0].chart?.timeScale()?.fitContent();
+      setTimeout(() => { panes[0].resize(); panes[0].chart?.timeScale()?.fitContent(); }, 120);
+      DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist());
+      if (resume.activeNav && resume.activeNav !== 'chart') switchBottomNav(resume.activeNav, true);
+    } else {
+      setTimeout(() => {
+        panes.forEach(p => {
+          if (!p.el.classList.contains('hidden')) {
+            p.resize();
+            if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
+          }
+        });
+      }, 40);
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     PRICE ALERT / NOTIFICATION ENGINE (HORIZONTAL LINE TOUCH / HIT TRIGGER)
+     -------------------------------------------------------------------------- */
+  function loadAlertLogs() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(ALERT_LOGS_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveAlertLogs(arr) {
+    try {
+      localStorage.setItem(ALERT_LOGS_KEY, JSON.stringify(arr.slice(0, 60)));
+    } catch (_) {}
+  }
+
+  let triggeredAlertLogs = loadAlertLogs();
+
+  function getAlertsForPane(pane) {
+    if (!pane || !Array.isArray(pane.drawings)) return [];
+    return pane.drawings.filter(d => d && d.isPriceAlert === true);
+  }
+
+  function registerLatestAlertFromPane(pane) {
+    if (!pane || !Array.isArray(pane.drawings) || !pane.drawings.length) return false;
+    const latest = pane.drawings[pane.drawings.length - 1];
+    if (latest && latest.type === 'hline') {
+      const meta = TVStore.getSymMeta(pane.sym);
+      const pxStr = latest.p1 != null ? Number(latest.p1).toFixed(meta.prec) : '';
+      latest.isPriceAlert = true;
+      latest.alertTriggered = false;
+      latest.color = latest.color || '#FF9800';
+      latest.dash = latest.dash || 'dashed';
+      if (!latest.text) latest.text = `Alert @ ${pxStr}`;
+      pane.saveDrawings();
+      pane.scheduleOverlayDraw();
+      return true;
+    }
+    return false;
+  }
+
+  function checkAndTriggerPriceAlerts() {
+    if (!appBooted) return;
+    panes.forEach(p => {
+      if (!p || !Array.isArray(p.drawings) || !p.drawings.length) return;
+      const alerts = getAlertsForPane(p);
+      if (!alerts.length) return;
+
+      const lastBar = p.bars && p.bars.length ? p.bars[p.bars.length - 1] : null;
+      const livePx = p.lastBid != null ? Number(p.lastBid) : (lastBar ? Number(lastBar.close) : null);
+      if (livePx == null || !isFinite(livePx)) return;
+
+      const meta = TVStore.getSymMeta(p.sym);
+      const tol = Math.max(Math.pow(10, -meta.prec) * 2, Math.abs(livePx) * 0.00015);
+      let mutated = false;
+
+      alerts.forEach(al => {
+        if (al.alertTriggered) return;
+        const targetPx = Number(al.p1);
+        if (!isFinite(targetPx)) return;
+
+        const barLow = lastBar ? Math.min(Number(lastBar.low), livePx) : livePx;
+        const barHigh = lastBar ? Math.max(Number(lastBar.high), livePx) : livePx;
+        const prevPx = al._lastCheckedPx != null ? Number(al._lastCheckedPx) : livePx;
+        al._lastCheckedPx = livePx;
+
+        const touchedRange = targetPx >= (barLow - tol) && targetPx <= (barHigh + tol);
+        const crossedTick = (prevPx <= targetPx && livePx >= targetPx) || (prevPx >= targetPx && livePx <= targetPx);
+
+        if (touchedRange || crossedTick) {
+          al.alertTriggered = true;
+          al.triggeredAt = Date.now();
+          mutated = true;
+
+          const label = (al.text && al.text.trim()) ? al.text.trim() : `${p.sym} hit ${targetPx.toFixed(meta.prec)}`;
+          triggeredAlertLogs.unshift({
+            id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            sym: p.sym,
+            price: targetPx.toFixed(meta.prec),
+            note: label,
+            timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          });
+          saveAlertLogs(triggeredAlertLogs);
+
+          playAlertSound();
+          hapticTick(80);
+          showToast(`🔔 Alert Hit: ${p.sym} @ ${targetPx.toFixed(meta.prec)}`, 4200);
+        }
+      });
+
+      if (mutated) {
+        p.saveDrawings();
+        p.scheduleOverlayDraw();
+        if (document.getElementById('notificationsManagerModal')?.classList.contains('open')) {
+          renderNotificationsManagerModal();
+        }
+      }
+    });
+  }
+
+  setInterval(checkAndTriggerPriceAlerts, 600);
+
+  function startInteractiveHorizontalAlertPlacement() {
+    const p = activePane();
+    closeAllSheetsAndModals();
+    switchBottomNav('chart', true);
+
+    window.__TV_PENDING_ALERT_MODE = true;
+    TVStore.setLastToolColor('#FF9800');
+    TVStore.activeTool = 'hline';
+    renderFavToolbar();
+    p.syncOverlayInteractivity();
+
+    const plot = p.getPlotBounds();
+    p.crosshairPos = { x: plot.right * 0.5, y: plot.bottom * 0.45 };
+    p.scheduleOverlayDraw();
+
+    if (toolPlaceStepBadge) toolPlaceStepBadge.textContent = 'Alert';
+    if (toolPlaceText) toolPlaceText.textContent = 'Move line & tap to set Price Alert';
+    toolPlaceBanner?.classList.remove('hidden');
+  }
+
+  function ensureNotificationsManagerModal() {
+    let modal = document.getElementById('notificationsManagerModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'notificationsManagerModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '9988';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:400px;width:93%;max-height:80vh;display:flex;flex-direction:column;padding:16px;border-radius:16px;background:var(--bg-card, var(--panel-bg, #131313));color:var(--text-primary, #FFFFFF);border:1px solid var(--border-color, #262626);box-shadow:0 16px 38px rgba(0,0,0,0.5);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border-color, #262626);">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:17px;">🔔</span>
+            <strong id="notifModalTitle" style="font-size:15px;">Notifications &amp; Alerts</strong>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="auth-primary-btn" id="notifAddNewAlertBtn" style="padding:6px 12px;font-size:12px;width:auto;border-radius:8px;">+ Add Notification</button>
+            <button type="button" class="obj-btn" id="notifCloseModalBtn" style="padding:5px 9px;">✕</button>
+          </div>
+        </div>
+        <div id="notifModalBody" style="overflow-y:auto;display:flex;flex-direction:column;gap:10px;flex:1;"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => modal.classList.remove('open');
+    document.getElementById('notifCloseModalBtn')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    document.getElementById('notifAddNewAlertBtn')?.addEventListener('click', () => {
+      startInteractiveHorizontalAlertPlacement();
+    });
+
+    return modal;
+  }
+
+  function renderNotificationsManagerModal() {
+    const modal = ensureNotificationsManagerModal();
+    const bodyEl = document.getElementById('notifModalBody');
+    const titleEl = document.getElementById('notifModalTitle');
+    if (!bodyEl) return;
+
+    const p = activePane();
+    const meta = TVStore.getSymMeta(p.sym);
+    const activeAlerts = getAlertsForPane(p);
+
+    if (titleEl) titleEl.textContent = `${p.sym} Alerts (${activeAlerts.length})`;
+
+    let html = `
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.4px;color:var(--text-muted);text-transform:uppercase;">
+        Chart Alert Lines (${p.sym})
+      </div>
+    `;
+
+    if (!activeAlerts.length) {
+      html += `
+        <div style="padding:16px;text-align:center;border-radius:12px;border:1px dashed var(--border-color, #262626);color:var(--text-muted);font-size:12px;">
+          No alert line on ${p.sym}.<br/>Tap <strong>+ Add Notification</strong> to place a horizontal alert line on chart.
+        </div>
+      `;
+    } else {
+      html += activeAlerts.map((al, idx) => {
+        const pxStr = al.p1 != null ? Number(al.p1).toFixed(meta.prec) : '--';
+        const col = al.color || '#FF9800';
+        const note = al.text || `Price Alert @ ${pxStr}`;
+        const statusBadge = al.alertTriggered
+          ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(8,153,129,0.18);color:var(--bull);font-weight:700;">Triggered ✓</span>`
+          : `<span style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(255,152,0,0.18);color:#FF9800;font-weight:700;">Active</span>`;
+
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;background:var(--bg-elevated, rgba(255,255,255,0.04));border:1px solid var(--border-color, #262626);">
+            <div style="display:flex;align-items:center;gap:9px;min-width:0;flex:1;">
+              <span style="width:14px;height:14px;border-radius:4px;background:${col};flex-shrink:0;border:1px solid rgba(255,255,255,0.25);"></span>
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <strong style="font-size:13px;" class="num">${pxStr}</strong>
+                  ${statusBadge}
+                </div>
+                <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">#${idx + 1} · ${note}</div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+              ${al.alertTriggered ? `<button type="button" class="obj-btn" data-al-rearm="${al.id}" style="padding:4px 8px;font-size:11px;">Re-arm</button>` : ''}
+              <button type="button" class="obj-btn" data-al-edit="${al.id}" style="padding:4px 8px;font-size:11px;">Edit</button>
+              <button type="button" class="obj-btn" data-al-del="${al.id}" style="padding:4px 8px;font-size:11px;color:var(--bear);">✕</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    html += `
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;">
+        <span style="font-size:11px;font-weight:700;letter-spacing:0.4px;color:var(--text-muted);text-transform:uppercase;">
+          All Triggered Notifications (${triggeredAlertLogs.length})
+        </span>
+        ${triggeredAlertLogs.length ? `<button type="button" class="obj-btn" id="clearAllAlertLogsBtn" style="padding:2px 8px;font-size:10px;color:var(--bear);">Clear All</button>` : ''}
+      </div>
+    `;
+
+    if (!triggeredAlertLogs.length) {
+      html += `<div style="padding:12px;text-align:center;color:var(--text-muted);font-size:11px;">No triggered notifications yet.</div>`;
+    } else {
+      html += triggeredAlertLogs.map(log => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 11px;border-radius:10px;background:var(--bg-elevated, rgba(255,255,255,0.03));border:1px solid var(--border-color, #262626);">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;font-size:12px;">🔔 ${log.sym} · ${log.price}</div>
+            <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${log.note}</div>
+          </div>
+          <span style="font-size:10px;color:var(--text-muted);flex-shrink:0;" class="num">${log.timeStr}</span>
+        </div>
+      `).join('');
+    }
+
+    bodyEl.innerHTML = html;
+
+    bodyEl.querySelectorAll('[data-al-edit]').forEach(btn => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.alEdit;
+        modal.classList.remove('open');
+        p.selectedDrawingId = targetId;
+        updateObjectEditBar();
+        p.scheduleOverlayDraw();
+        openDrawingEditModal('style');
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-al-rearm]').forEach(btn => {
+      btn.onclick = () => {
+        const targetD = p.drawings.find(x => x.id === btn.dataset.alRearm);
+        if (!targetD) return;
+        targetD.alertTriggered = false;
+        targetD._lastCheckedPx = null;
+        p.saveDrawings();
+        p.scheduleOverlayDraw();
+        renderNotificationsManagerModal();
+        showToast('Alert re-armed');
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-al-del]').forEach(btn => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.alDel;
+        const beforeArr = [...p.drawings];
+        p.drawings = p.drawings.filter(x => x.id !== targetId);
+        TVHistory?.saveBefore(p, beforeArr);
+        if (p.selectedDrawingId === targetId) p.selectedDrawingId = null;
+        p.saveDrawings();
+        updateObjectEditBar();
+        p.scheduleOverlayDraw();
+        renderNotificationsManagerModal();
+        showToast('Alert removed');
+      };
+    });
+
+    document.getElementById('clearAllAlertLogsBtn')?.addEventListener('click', () => {
+      triggeredAlertLogs = [];
+      saveAlertLogs([]);
+      renderNotificationsManagerModal();
+    });
+
+    modal.classList.add('open');
+  }
+
+  function clampMovableWidgetsInBounds() {
+    document.querySelectorAll('.drag-grip[data-drag-target]').forEach(grip => {
+      const el = document.getElementById(grip.dataset.dragTarget);
+      if (!el || !el.style.left || !el.style.top) return;
+      const parent = el.offsetParent || document.body;
+      const maxX = Math.max(0, parent.clientWidth - el.offsetWidth);
+      const maxY = Math.max(0, parent.clientHeight - el.offsetHeight);
+      el.style.left = Math.max(0, Math.min(maxX, parseFloat(el.style.left) || 0)) + 'px';
+      el.style.top = Math.max(0, Math.min(maxY, parseFloat(el.style.top) || 0)) + 'px';
+    });
+  }
+
+  function getOrientationMode() {
+    return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  }
+
+  function makeElementMovableByDrag(el, storageKey, handleEl = null) {
+    if (!el) return;
+
+    const applySavedPositionForCurrentOrientation = () => {
+      try {
+        const mode = getOrientationMode();
+        const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        const pos = raw && typeof raw === 'object'
+          ? (raw[mode] || (typeof raw.left === 'number' ? raw : null))
+          : null;
+
+        if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
+          const parent = el.offsetParent || document.body;
+          const pw = parent.clientWidth || window.innerWidth;
+          const ph = parent.clientHeight || window.innerHeight;
+          const ew = el.offsetWidth || 120;
+          const eh = el.offsetHeight || 44;
+          const clampedX = Math.max(0, Math.min(Math.max(0, pw - ew), pos.left));
+          const clampedY = Math.max(0, Math.min(Math.max(0, ph - eh), pos.top));
+
+          el.style.left = clampedX + 'px';
+          el.style.top = clampedY + 'px';
+          el.style.right = 'auto';
+          el.style.bottom = 'auto';
+          el.style.transform = 'none';
+        }
+      } catch (_) {}
+    };
+
+    applySavedPositionForCurrentOrientation();
+
+    if (!el.dataset.orientSyncBound) {
+      el.dataset.orientSyncBound = '1';
+      window.addEventListener('resize', () => {
+        setTimeout(applySavedPositionForCurrentOrientation, 50);
+      });
+      window.addEventListener('orientationchange', () => {
+        setTimeout(applySavedPositionForCurrentOrientation, 120);
+      });
+    }
+
+    if (el.dataset.movableBound) return;
+    el.dataset.movableBound = '1';
+
+    const dragTrigger = handleEl || el;
+    let dragging = false, moved = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+    const begin = (cx, cy) => {
+      const parent = el.offsetParent || document.body;
+      const elRect = el.getBoundingClientRect();
+      const parentRect = parent.getBoundingClientRect();
+      origLeft = elRect.left - parentRect.left;
+      origTop = elRect.top - parentRect.top;
+      el.style.left = origLeft + 'px';
+      el.style.top = origTop + 'px';
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      el.style.transform = 'none';
+      dragging = true;
+      moved = false;
+      startX = cx;
+      startY = cy;
+    };
+
+    const move = (cx, cy) => {
+      if (!dragging) return;
+      const dx = cx - startX;
+      const dy = cy - startY;
+      if (Math.hypot(dx, dy) > 6) moved = true;
+      if (!moved) return;
+      const parent = el.offsetParent || document.body;
+      const maxX = Math.max(0, parent.clientWidth - el.offsetWidth);
+      const maxY = Math.max(0, parent.clientHeight - el.offsetHeight);
+      el.style.left = Math.max(0, Math.min(maxX, origLeft + dx)) + 'px';
+      el.style.top = Math.max(0, Math.min(maxY, origTop + dy)) + 'px';
+    };
+
+    const end = () => {
+      if (!dragging) return;
+      dragging = false;
+      if (moved) {
+        try {
+          const mode = getOrientationMode();
+          const existing = JSON.parse(localStorage.getItem(storageKey) || 'null') || {};
+          const map = (existing && typeof existing === 'object' && !Array.isArray(existing)) ? existing : {};
+          map[mode] = {
+            left: parseFloat(el.style.left) || 0,
+            top: parseFloat(el.style.top) || 0
+          };
+          localStorage.setItem(storageKey, JSON.stringify(map));
+        } catch (_) {}
+      }
+    };
+
+    dragTrigger.addEventListener('mousedown', (e) => {
+      if (handleEl) { e.preventDefault(); e.stopPropagation(); }
+      begin(e.clientX, e.clientY);
+    });
+    dragTrigger.addEventListener('touchstart', (e) => {
+      if (handleEl) e.stopPropagation();
+      if (e.touches[0]) begin(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
+
+    window.addEventListener('mousemove', (e) => { if (dragging) move(e.clientX, e.clientY); });
+    window.addEventListener('touchmove', (e) => {
+      if (dragging && e.touches[0]) {
+        if (moved) e.preventDefault();
+        move(e.touches[0].clientX, e.touches[0].clientY);
+      }
+    }, { passive: false });
+    window.addEventListener('mouseup', end);
+    window.addEventListener('touchend', end);
+  }
+
+  function getFullscreenWheelBarElement() {
+    const fsSymBtn = document.getElementById('fsSymWheelBtn');
+    const fsTfBtn = document.getElementById('fsTfWheelBtn');
+    return (
+      document.getElementById('fsWheelBar') ||
+      document.getElementById('fsWheelsWrap') ||
+      document.getElementById('fullscreenWheelBar') ||
+      fsSymBtn?.closest('.fs-wheel-bar, .fullscreen-wheels, [id*="wheel"]') ||
+      fsSymBtn?.parentElement ||
+      fsTfBtn?.parentElement ||
+      null
+    );
+  }
+
+  function ensureFullscreenWheelBarMovable(forceVisible = false) {
+    const fsBar = getFullscreenWheelBarElement();
+    if (!fsBar) return;
+
+    fsBar.classList.remove('hidden');
+    fsBar.style.position = 'fixed';
+    fsBar.style.zIndex = '220';
+    fsBar.style.touchAction = 'none';
+    if (forceVisible || document.body.classList.contains('zen-fullscreen')) {
+      fsBar.style.display = 'flex';
+      fsBar.style.opacity = '1';
+      fsBar.style.visibility = 'visible';
+    }
+
+    const grip = fsBar.querySelector('.drag-grip') || fsBar;
+    makeElementMovableByDrag(fsBar, 'tvfb_wpos_fsWheelBar', grip === fsBar ? null : grip);
+  }
+
+  function initUniversalMovableWidgets() {
+    document.querySelectorAll('.drag-grip[data-drag-target]').forEach(grip => {
+      const targetId = grip.dataset.dragTarget;
+      const el = document.getElementById(targetId);
+      if (el) makeElementMovableByDrag(el, 'tvfb_wpos_' + targetId, grip);
+    });
+    ensureFullscreenWheelBarMovable(false);
+    setTimeout(clampMovableWidgetsInBounds, 50);
+  }
+
+  function updateFullscreenWheelLabels(symPrev, symCurr, symNext, tfPrev, tfCurr, tfNext) {
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setT('fsSymPrev', symPrev); setT('fsSymWheelLabel', symCurr); setT('fsSymNext', symNext);
+    setT('fsTfPrev', tfPrev); setT('fsTfWheelLabel', tfCurr); setT('fsTfNext', tfNext);
+  }
+
+  function enterFullscreen() {
+    updateMiniWheelLabels();
+    document.body.classList.add('zen-fullscreen');
+    document.getElementById('cabFullscreenBtn')?.classList.add('active');
+    ensureFullscreenWheelBarMovable(true);
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    setTimeout(() => {
+      ensureFullscreenWheelBarMovable(true);
+      clampMovableWidgetsInBounds();
+      panes.forEach(p => p.resize());
+    }, 80);
+  }
+
+  function exitFullscreen() {
+    document.body.classList.remove('zen-fullscreen');
+    document.getElementById('cabFullscreenBtn')?.classList.remove('active');
+    const fsBar = getFullscreenWheelBarElement();
+    if (fsBar) fsBar.style.display = '';
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    setTimeout(() => { clampMovableWidgetsInBounds(); panes.forEach(p => p.resize()); }, 60);
+  }
+
+  const cabFsBtn = document.getElementById('cabFullscreenBtn');
+  if (cabFsBtn) cabFsBtn.onclick = () => { if (document.body.classList.contains('zen-fullscreen')) exitFullscreen(); else enterFullscreen(); };
+  const exitFsBtn = document.getElementById('exitFsBtn');
+  if (exitFsBtn) exitFsBtn.onclick = () => { if (document.body.classList.contains('zen-fullscreen')) exitFullscreen(); else enterFullscreen(); };
+
+  function applyTheme(themeName, skipSave = false, applyToCharts = false) {
+    TVStore.theme = themeName;
+    if (!skipSave) TVStore.saveTheme();
+    const isLight = themeName === 'light';
+    document.body.classList.toggle('theme-light', isLight);
+    document.body.classList.toggle('theme-dark', !isLight);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isLight ? '#FFFFFF' : '#000000');
+    const valEl = document.getElementById('settingThemeValue');
+    if (valEl) valEl.textContent = isLight ? 'Light' : 'Dark';
+    document.getElementById('pickLightThemeCard')?.classList.toggle('active', isLight);
+    document.getElementById('pickDarkThemeCard')?.classList.toggle('active', !isLight);
+
+    if (applyToCharts) {
+      panes.forEach(p => {
+        p.applyChartThemeAndGrid();
+        p.scheduleOverlayDraw();
+      });
+    }
+  }
+
+  function ensureCandleColorSettingsUI() {
+    const settingsView = document.getElementById('view-settings');
+    if (!settingsView || document.getElementById('candleColorsSettingCard')) return;
+
+    const bullCur = TVStore.settings?.bodyBull || '#089981';
+    const bearCur = TVStore.settings?.bodyBear || '#F23645';
+
+    const card = document.createElement('div');
+    card.id = 'candleColorsSettingCard';
+    card.className = 'settings-card';
+    card.style.cssText = 'padding:12px 14px;margin:10px 14px;border-radius:12px;border:1px solid var(--border-color, #262626);display:flex;flex-direction:column;gap:10px;';
+    card.innerHTML = `
+      <div class="sc-title" style="font-weight:700;font-size:13px;">Candles Color</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:12px;">Bull Candle</span>
+        <button type="button" id="stgBullCandleColorBtn" class="tv-swatch-btn" data-rgba="${bullCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bullCur};"></button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:12px;">Bear Candle</span>
+        <button type="button" id="stgBearCandleColorBtn" class="tv-swatch-btn" data-rgba="${bearCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bearCur};"></button>
+      </div>
+    `;
+
+    const scrollArea = settingsView.querySelector('.tv-menu-scroll') || settingsView;
+    scrollArea.appendChild(card);
+
+    const applyCandleColorChange = (side, rgba) => {
+      TVStore.settings = TVStore.settings || {};
+      if (side === 'bull') {
+        TVStore.settings.bodyBull = rgba;
+        TVStore.settings.wickBull = rgba;
+        TVStore.settings.borderBull = rgba;
+      } else {
+        TVStore.settings.bodyBear = rgba;
+        TVStore.settings.wickBear = rgba;
+        TVStore.settings.borderBear = rgba;
+      }
+      TVStore.saveSettings?.();
+      panes.forEach(p => {
+        if (!p.el.classList.contains('hidden')) {
+          p.applySeriesStyle();
+          p.scheduleOverlayDraw();
+        }
+      });
+    };
+
+    document.getElementById('stgBullCandleColorBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openColorPalette(e.currentTarget, TVStore.settings?.bodyBull || '#089981', (rgba) => {
+        applyCandleColorChange('bull', rgba);
+      });
+    });
+
+    document.getElementById('stgBearCandleColorBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openColorPalette(e.currentTarget, TVStore.settings?.bodyBear || '#F23645', (rgba) => {
+        applyCandleColorChange('bear', rgba);
+      });
+    });
+  }
+
+  ensureCandleColorSettingsUI();
+
+  function updateTwelveDataBadge() {
+    const badge = document.getElementById('twelveDataKeyStatusBadge');
+    if (!badge) return;
+    const k = (TVStore.twelveDataKey || '').trim();
+    if (k) {
+      const tail = k.length > 4 ? k.slice(-4) : k;
+      badge.textContent = `● Active (••${tail})`;
+      badge.style.color = 'var(--bull, #089981)';
+    } else {
+      badge.textContent = 'Not Set';
+      badge.style.color = 'var(--bear, #F23645)';
+    }
+  }
+
+  function ensureTwelveDataApiModal() {
+    let modal = document.getElementById('twelveDataApiModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'twelveDataApiModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '9985';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:360px;width:92%;padding:16px;border-radius:14px;background:var(--bg-card, var(--panel-bg, #131313));color:var(--text-primary, #FFFFFF);border:1px solid var(--border-color, #262626);box-shadow:0 12px 32px rgba(0,0,0,0.45);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border-color, #262626);">
+          <strong style="font-size:15px;">Twelve Data API Key</strong>
+          <button type="button" class="obj-btn" id="tdApiCloseBtn" style="padding:4px 9px;">✕</button>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;line-height:1.45;">
+          Gold (XAUUSD) aur Forex live chart ke liye apni Twelve Data API Key yahan paste karein.
+        </div>
+        <input type="text" id="tdApiKeyInput" class="mt5-input-full" placeholder="Enter Twelve Data API Key" autocomplete="off" spellcheck="false" style="width:100%;margin-bottom:12px;font-family:monospace;font-size:12px;" />
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <button type="button" class="obj-btn" id="tdApiDeleteBtn" style="color:var(--bear);border-color:var(--bear);padding:7px 12px;">Delete Key</button>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="obj-btn" id="tdApiCancelBtn" style="padding:7px 12px;">Cancel</button>
+            <button type="button" class="auth-primary-btn" id="tdApiSaveBtn" style="padding:7px 14px;width:auto;">Save Key</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => modal.classList.remove('open');
+    document.getElementById('tdApiCloseBtn')?.addEventListener('click', closeModal);
+    document.getElementById('tdApiCancelBtn')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    document.getElementById('tdApiSaveBtn')?.addEventListener('click', async () => {
+      const inp = document.getElementById('tdApiKeyInput');
+      const val = (inp?.value || '').trim();
+      if (!val) {
+        showToast('Enter Twelve Data API Key first');
+        inp?.focus();
+        return;
+      }
+      TVStore.setTwelveDataKey(val);
+      updateTwelveDataBadge();
+      closeModal();
+      showToast('Twelve Data API Key saved');
+
+      for (const p of panes) {
+        if (!p.el.classList.contains('hidden') && TVStore.getSymMeta(p.sym).cat !== 'Crypto') {
+          await p.startFeed(true);
+        }
+      }
+    });
+
+    document.getElementById('tdApiDeleteBtn')?.addEventListener('click', () => {
+      const inp = document.getElementById('tdApiKeyInput');
+      if (inp) inp.value = '';
+      TVStore.deleteTwelveDataKey();
+      updateTwelveDataBadge();
+      closeModal();
+      showToast('Twelve Data API Key deleted');
+    });
+
+    return modal;
+  }
+
+  function openTwelveDataApiModal() {
+    const modal = ensureTwelveDataApiModal();
+    const inp = document.getElementById('tdApiKeyInput');
+    if (inp) inp.value = TVStore.twelveDataKey || '';
+    modal.classList.add('open');
+    setTimeout(() => inp?.focus(), 40);
+  }
+
+  function ensureTwelveDataApiKeyMenuUI() {
+    const menuView = document.getElementById('view-menu');
+    if (!menuView) return;
+
+    if (!document.getElementById('menuTwelveDataApiRow')) {
+      const scrollArea = menuView.querySelector('.tv-menu-scroll') || menuView;
+      const row = document.createElement('div');
+      row.id = 'menuTwelveDataApiRow';
+      row.className = 'settings-card';
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;margin:10px 14px;border-radius:12px;border:1px solid var(--border-color, #262626);cursor:pointer;';
+      row.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <span style="font-size:16px;">🔑</span>
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:13px;">Twelve Data API Key</div>
+            <div style="font-size:11px;color:var(--text-muted);">Gold &amp; Forex Live Feed Key</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          <span id="twelveDataKeyStatusBadge" style="font-size:11px;font-weight:700;"></span>
+          <span style="color:var(--text-muted);font-size:14px;">›</span>
+        </div>
+      `;
+      row.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTwelveDataApiModal();
+      });
+
+      const settingsAnchor = document.getElementById('openSettingsScreenBtn');
+      if (settingsAnchor && settingsAnchor.parentNode === scrollArea) {
+        settingsAnchor.parentNode.insertBefore(row, settingsAnchor.nextSibling);
+      } else {
+        scrollArea.prepend(row);
+      }
+    }
+
+    updateTwelveDataBadge();
+  }
+
+  ensureTwelveDataApiKeyMenuUI();
+
+  const settingThemeRow = document.getElementById('settingThemeRow');
+  if (settingThemeRow) settingThemeRow.onclick = () => { applyTheme(TVStore.theme, true, false); switchBottomNav('theme-picker'); };
+  const backFromThemeBtn = document.getElementById('backFromThemeBtn');
+  if (backFromThemeBtn) backFromThemeBtn.onclick = () => switchBottomNav('settings');
+  const pickLightCard = document.getElementById('pickLightThemeCard');
+  if (pickLightCard) pickLightCard.onclick = () => { applyTheme('light', false, true); showToast('Light theme selected'); };
+  const pickDarkCard = document.getElementById('pickDarkThemeCard');
+  if (pickDarkCard) pickDarkCard.onclick = () => { applyTheme('dark', false, true); showToast('Dark theme selected'); };
+  const sysThemeToggle = document.getElementById('systemThemeToggle');
+  if (sysThemeToggle) {
+    sysThemeToggle.onchange = (e) => {
+      if (e.target.checked) {
+        const prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        applyTheme(prefersLight ? 'light' : 'dark', false, true);
+        showToast('System theme enabled');
+      }
+    };
+  }
+
+  function updateMT5StatusBadges() {
+    const connected = !!TVStore.mt5.connected;
+    const headerBadge = document.getElementById('mt5HeaderBadge');
+    const statOrd = document.getElementById('statAlerts');
+    const statSyms = document.getElementById('statTemplates');
+    if (headerBadge) {
+      headerBadge.className = `mt5-status-pill ${connected ? 'online' : 'offline'}`;
+      headerBadge.textContent = connected ? `● MT5 #${TVStore.mt5.login}` : '● Disconnected';
+    }
+    if (statOrd) statOrd.textContent = (TVStore.mt5.positions || []).length;
+    if (statSyms) statSyms.textContent = TVStore.watchlist.length;
+  }
+
+  function updateMenuProfileStats() {
+    const p = activePane();
+    const dCount = document.getElementById('statDrawings');
+    if (dCount) dCount.textContent = p ? p.drawings.length : 0;
+    updateMT5StatusBadges();
+    updateTwelveDataBadge();
+  }
+
+  function updateSyncStatusUI(label = 'BASIC') {
+    const isSignedIn = !!TVStore.currentUser?.email;
+    const topDot = document.getElementById('topSyncStatusDot');
+    if (topDot) topDot.classList.toggle('synced', isSignedIn);
+    if (isSignedIn) {
+      const cleanHandle = (TVStore.currentUser.name || 'Trader').toLowerCase().replace(/[^a-z0-9._]/g, '') || 'trader';
+      const nameEl = document.getElementById('gmailUserName');
+      const avatarTextEl = document.getElementById('menuAvatar');
+      const avatarImgEl = document.getElementById('gmailUserAvatar');
+      if (nameEl) nameEl.textContent = cleanHandle;
+      if (TVStore.currentUser.avatar && avatarImgEl) {
+        avatarImgEl.src = TVStore.currentUser.avatar;
+        avatarImgEl.classList.remove('hidden');
+        avatarTextEl?.classList.add('hidden');
+      } else if (avatarTextEl) {
+        avatarTextEl.textContent = cleanHandle.charAt(0).toUpperCase();
+        avatarTextEl.classList.remove('hidden');
+        avatarImgEl?.classList.add('hidden');
+      }
+    }
+    ensureTwelveDataApiKeyMenuUI();
+    updateMenuProfileStats();
+  }
+
+  function toggleExternalNavBarForAbout(hideBar) {
+    const candidates = document.querySelectorAll('header, nav, .top-bar, .topbar, .nav-bar, .navbar, .tabs-header, .bnav, .bottom-nav, .tv-main-tabs');
+    candidates.forEach(el => {
+      if (el.closest('#view-about')) return;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').toLowerCase();
+      const hasNavWords = txt.includes('watchlist') && txt.includes('chart') && (txt.includes('mt5') || txt.includes('menu'));
+      const hasNavButtons = Boolean(el.querySelector('[data-nav], .bnav-btn'));
+      if (hasNavWords || hasNavButtons) {
+        el.style.setProperty('display', hideBar ? 'none' : '', 'important');
+      }
+    });
+  }
+
+  function ensureAboutPageView() {
+    let aboutView = document.getElementById('view-about');
+    if (!aboutView) {
+      const mainContainer = document.querySelector('.main-views-wrap') || document.querySelector('#appShell') || document.body;
+      aboutView = document.createElement('section');
+      aboutView.id = 'view-about';
+      aboutView.className = 'main-view';
+      aboutView.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid var(--border-color, #262626);">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button type="button" class="obj-btn" id="backFromAboutBtn" style="padding:5px 10px;border-radius:8px;">← Back</button>
+            <strong style="font-size:15px;">About</strong>
+          </div>
+          <span style="font-size:11px;padding:3px 9px;border-radius:999px;background:rgba(41,98,255,0.14);color:#2962FF;font-weight:700;">Pro Edition</span>
+        </div>
+
+        <div class="tv-menu-scroll" style="padding:16px 14px 36px;overflow-y:auto;max-height:calc(100vh - 64px);display:flex;flex-direction:column;gap:14px;">
+          <div style="position:relative;overflow:hidden;padding:20px 18px;border-radius:16px;background:linear-gradient(135deg, rgba(41,98,255,0.18) 0%, rgba(8,153,129,0.14) 100%);border:1px solid rgba(41,98,255,0.32);">
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
+              <div style="width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#2962FF,#089981);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-weight:800;font-size:18px;box-shadow:0 6px 16px rgba(41,98,255,0.35);">
+                NA
+              </div>
+              <div>
+                <div style="font-size:18px;font-weight:800;letter-spacing:-0.2px;">NoxAlgo Supercharts Pro</div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Precision Charting &amp; Trade Execution Terminal</div>
+              </div>
+            </div>
+            <p style="font-size:13px;line-height:1.6;margin:0;color:var(--text-primary, inherit);">
+              NoxAlgo Supercharts Pro is a multi-pane charting, technical drawing, price alert, bar replay, and MetaTrader 5 trade management workspace crafted for seamless mobile and desktop market analysis.
+            </p>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div class="settings-card" style="padding:12px;border-radius:12px;border:1px solid var(--border-color, #262626);margin:0;">
+              <div style="font-size:16px;margin-bottom:4px;">📊</div>
+              <div style="font-weight:700;font-size:12px;">Multi-Pane Charts</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">1x1 to 2x2 synced layouts</div>
+            </div>
+            <div class="settings-card" style="padding:12px;border-radius:12px;border:1px solid var(--border-color, #262626);margin:0;">
+              <div style="font-size:16px;margin-bottom:4px;">🔔</div>
+              <div style="font-weight:700;font-size:12px;">Price Alert Lines</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Instant touch &amp; cross alerts</div>
+            </div>
+            <div class="settings-card" style="padding:12px;border-radius:12px;border:1px solid var(--border-color, #262626);margin:0;">
+              <div style="font-size:16px;margin-bottom:4px;">📐</div>
+              <div style="font-weight:700;font-size:12px;">Smart Drawing Suite</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Long/Short R:R &amp; Fib tools</div>
+            </div>
+            <div class="settings-card" style="padding:12px;border-radius:12px;border:1px solid var(--border-color, #262626);margin:0;">
+              <div style="font-size:16px;margin-bottom:4px;">⚡</div>
+              <div style="font-weight:700;font-size:12px;">MT5 &amp; Bar Replay</div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">Direct execution &amp; backtest</div>
+            </div>
+          </div>
+
+          <div class="settings-card" style="padding:16px;border-radius:14px;border:1px solid var(--border-color, #262626);margin:0;display:flex;flex-direction:column;gap:8px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);">Creator &amp; Architecture</div>
+            <div style="font-size:13px;display:flex;justify-content:space-between;">
+              <span style="color:var(--text-muted);">Created &amp; Developed by</span>
+              <strong>Sunil Singh</strong>
+            </div>
+            <div style="font-size:13px;display:flex;justify-content:space-between;">
+              <span style="color:var(--text-muted);">Platform</span>
+              <span>NoxAlgo Supercharts Pro</span>
+            </div>
+            <div style="font-size:13px;display:flex;justify-content:space-between;">
+              <span style="color:var(--text-muted);">Data Engine</span>
+              <span>Twelve Data &amp; Binance Live</span>
+            </div>
+          </div>
+
+          <div style="margin-top:6px;padding:18px 16px;border-radius:16px;border:1px solid var(--border-color, #262626);text-align:center;background:var(--bg-elevated, rgba(255,255,255,0.02));">
+            <div style="font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-muted);margin-bottom:6px;">Designed &amp; Signed By</div>
+            <div style="font-family:'Brush Script MT','Segoe Script','Snell Roundhand',cursive;font-size:30px;font-weight:600;font-style:italic;letter-spacing:0.6px;background:linear-gradient(90deg,#2962FF,#089981);-webkit-background-clip:text;-webkit-text-fill-color:transparent;line-height:1.2;">
+              Sunil Singh
+            </div>
+            <div style="width:130px;height:1.5px;margin:6px auto 6px;background:linear-gradient(90deg,transparent,#2962FF,#089981,transparent);"></div>
+            <div style="font-size:11px;color:var(--text-muted);">Founder &amp; Lead Developer · NoxAlgo</div>
+          </div>
+        </div>
+      `;
+      mainContainer.appendChild(aboutView);
+      document.getElementById('backFromAboutBtn')?.addEventListener('click', () => switchBottomNav('menu'));
+    }
+
+    toggleExternalNavBarForAbout(aboutView.classList.contains('active'));
+    return aboutView;
+  }
+
+  ensureAboutPageView();
+
+  const menuBellBtn = document.getElementById('menuBellBtn');
+  if (menuBellBtn) menuBellBtn.onclick = () => { renderNotificationsManagerModal(); };
+  const openSettingsBtn = document.getElementById('openSettingsScreenBtn');
+  if (openSettingsBtn) openSettingsBtn.onclick = () => { ensureCandleColorSettingsUI(); switchBottomNav('settings'); };
+  const backFromSettingsBtn = document.getElementById('backFromSettingsBtn');
+  if (backFromSettingsBtn) backFromSettingsBtn.onclick = () => switchBottomNav('menu');
+  const settingsChartJumpBtn = document.getElementById('settingsChartJumpBtn');
+  if (settingsChartJumpBtn) settingsChartJumpBtn.onclick = () => switchBottomNav('chart');
+
+  document.querySelectorAll('[data-jump-nav]').forEach(btn => { btn.onclick = () => switchBottomNav(btn.dataset.jumpNav); });
+
+  const keepScreenToggle = document.getElementById('keepScreenOnToggle');
+  if (keepScreenToggle) {
+    keepScreenToggle.onchange = async (e) => {
+      if (e.target.checked && 'wakeLock' in navigator) {
+        try { wakeLockRef = await navigator.wakeLock.request('screen'); showToast('Keep Screen On enabled'); } catch (_) { showToast('Screen wake active'); }
+      } else if (wakeLockRef) { wakeLockRef.release().catch(() => {}); wakeLockRef = null; }
+    };
+  }
+
+  const menuSubCard = document.getElementById('menuSubCard');
+  if (menuSubCard) menuSubCard.onclick = () => showToast('NoxAlgo Plan active for verified account');
+  const menuReferCard = document.getElementById('menuReferCard');
+  if (menuReferCard) menuReferCard.onclick = () => showToast('Share NoxAlgo with friends');
+  const menuRateBtn = document.getElementById('menuRateBtn');
+  if (menuRateBtn) menuRateBtn.onclick = () => showToast('Thanks for rating NoxAlgo 5★');
+  const menuHelpBtn = document.getElementById('menuHelpBtn');
+  if (menuHelpBtn) menuHelpBtn.onclick = () => showToast('NoxAlgo Help • Real Chart & MT5');
+  const menuAboutBtn = document.getElementById('menuAboutBtn');
+  if (menuAboutBtn) {
+    menuAboutBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      switchBottomNav('about');
+      ensureAboutPageView();
+    };
+  }
+  const contactInfoRow = document.getElementById('contactInfoRow');
+  if (contactInfoRow) contactInfoRow.onclick = () => { if (TVStore.currentUser?.email) showToast(TVStore.currentUser.email); };
+
+  const signOutBtn = document.getElementById('googleSignOutBtn');
+  if (signOutBtn) {
+    signOutBtn.onclick = () => {
+      persistWorkspaceNow();
+      CloudSyncEngine.signOut();
+      document.getElementById('appShell')?.classList.add('hidden');
+      document.getElementById('authScreen')?.classList.remove('hidden');
+      showAuthFormStep();
+      showToast('Signed out');
+    };
+  }
+
+  const delAccBtn = document.getElementById('deleteAccountBtn');
+  if (delAccBtn) {
+    delAccBtn.onclick = async () => {
+      if (!confirm('Delete your account permanently?')) return;
+      try {
+        const user = TVFirebase.auth?.currentUser;
+        if (user) {
+          const docId = CloudSyncEngine.getDocId(user.email);
+          await TVFirebase.db?.collection('supercharts_workspaces').doc(docId).delete().catch(() => {});
+          await user.delete();
+        }
+        CloudSyncEngine.signOut();
+        location.reload();
+      } catch (_) {
+        showToast('Please Sign Out and Sign In again before deleting account.');
+      }
+    };
+  }
+
+  const favToolbar = document.getElementById('favToolbar');
+  const favItemsContainer = document.getElementById('favItemsContainer');
+  const toolPlaceBanner = document.getElementById('toolPlaceBanner');
+  const toolPlaceStepBadge = document.getElementById('toolPlaceStepBadge');
+  const toolPlaceText = document.getElementById('toolPlaceText');
+
+  let reorderingToolId = null;
+  let reorderingStartedAt = 0;
+
+  function showToolPlacementPrompt(toolId) {
+    const p = activePane();
+    if (!toolId || toolId === 'cursor') {
+      toolPlaceBanner?.classList.add('hidden');
+      p.crosshairPos = null;
+      p.scheduleOverlayDraw();
+      return;
+    }
+    const plot = p.getPlotBounds();
+    p.crosshairPos = { x: plot.right * 0.5, y: plot.bottom * 0.5 };
+    p.scheduleOverlayDraw();
+    if (!toolPlaceBanner || !toolPlaceStepBadge || !toolPlaceText) return;
+    if (toolId === 'eraser') {
+      toolPlaceStepBadge.textContent = 'Eraser';
+      toolPlaceText.textContent = 'Tap any drawing to remove it';
+    } else if (['hline', 'vline', 'crossline', 'hray', 'text', 'callout', 'pricelabel', 'arrowup', 'arrowdown', 'flag', 'long', 'short'].includes(toolId)) {
+      toolPlaceStepBadge.textContent = window.__TV_PENDING_ALERT_MODE ? 'Alert' : '1 of 1';
+      toolPlaceText.textContent = window.__TV_PENDING_ALERT_MODE ? 'Move line & tap to set Price Alert' : 'Move target & tap to place tool';
+    } else if (toolId === 'pitchfork') {
+      toolPlaceStepBadge.textContent = '1 of 3';
+      toolPlaceText.textContent = 'Move target & tap first point';
+    } else if (toolId === 'elliottabc') {
+      toolPlaceStepBadge.textContent = '1 of 4';
+      toolPlaceText.textContent = 'Move target & tap A point';
+    } else if (toolId === 'xabcd' || toolId === 'cypher') {
+      toolPlaceStepBadge.textContent = '1 of 5';
+      toolPlaceText.textContent = 'Move target & tap X point';
+    } else if (toolId === 'elliott12345') {
+      toolPlaceStepBadge.textContent = '1 of 6';
+      toolPlaceText.textContent = 'Move target & tap wave 0 point';
+    } else if (toolId === 'headshoulders') {
+      toolPlaceStepBadge.textContent = '1 of 7';
+      toolPlaceText.textContent = 'Move target & tap first point';
+    } else {
+      toolPlaceStepBadge.textContent = '1 of 2';
+      toolPlaceText.textContent = 'Move target & tap to set start';
+    }
+    toolPlaceBanner.classList.remove('hidden');
+  }
+
+  document.getElementById('cancelToolPlaceBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.__TV_PENDING_ALERT_MODE = false;
+    const p = activePane();
+    if (p.replaySelecting) { exitReplayUI(); return; }
+    p.cancelActiveMultiDrawing();
+    setActiveTool('cursor');
+  });
+
+  function triggerFavoriteAction(actionId) {
+    const p = activePane();
+    if (actionId === 'fullscreen_action') {
+      if (document.body.classList.contains('zen-fullscreen')) exitFullscreen();
+      else enterFullscreen();
+      return;
+    }
+    if (p.replaySelecting) exitReplayUI();
+    if (p.activeMultiDrawing && p.activeMultiDrawing.type !== actionId) p.resetActivePlacement();
+    if (p.draftDrawing) p.resetActivePlacement();
+    TVStore.activeTool = actionId;
+    renderFavToolbar();
+    p.syncOverlayInteractivity();
+    showToolPlacementPrompt(actionId);
+  }
+
+  function setActiveTool(toolId) {
+    TVStore.activeTool = toolId;
+    renderFavToolbar();
+    activePane().syncOverlayInteractivity();
+    if (toolId === 'cursor') {
+      toolPlaceBanner?.classList.add('hidden');
+      activePane().crosshairPos = null;
+      activePane().scheduleOverlayDraw();
+    }
+  }
+
+  document.getElementById('finishMultiPtBtn')?.addEventListener('click', (e) => { e.stopPropagation(); activePane().completeActiveMultiDrawing(); });
+  document.getElementById('cancelMultiPtBtn')?.addEventListener('click', (e) => { e.stopPropagation(); activePane().cancelActiveMultiDrawing(); });
+
+  function renderFavToolbar() {
+    if (!favToolbar || !favItemsContainer) return;
+    const show = TVStore.showFavToolbar && TVStore.starredTools.length > 0;
+    favToolbar.classList.toggle('hidden', !show);
+    favItemsContainer.innerHTML = TVStore.starredTools.map(toolId => {
+      const item = TVStore.drawingCatalog.find(t => t.id === toolId);
+      if (!item) return '';
+      const isActive = TVStore.activeTool === item.id;
+      return `<button type="button" class="fav-tool-btn ${isActive ? 'active' : ''} ${reorderingToolId === item.id ? 'reordering' : ''}" data-fav-tool="${item.id}" title="${item.name}">${item.svg}</button>`;
+    }).join('');
+
+    favItemsContainer.querySelectorAll('[data-fav-tool]').forEach(btn => {
+      const tid = btn.dataset.favTool;
+      let holdTimer = null, isDraggingOrder = false, startX = 0, startY = 0;
+
+      btn.addEventListener('touchstart', (e) => {
+        isDraggingOrder = false;
+        const t = e.touches[0];
+        startX = t ? t.clientX : 0; startY = t ? t.clientY : 0;
+        holdTimer = setTimeout(() => {
+          reorderingToolId = tid;
+          reorderingStartedAt = Date.now();
+          isDraggingOrder = true;
+          hapticTick(25);
+          renderFavToolbar();
+        }, 350);
+      }, { passive: true });
+
+      btn.addEventListener('touchmove', (e) => {
+        const touch = e.touches[0];
+        if (!touch) return;
+        if (!isDraggingOrder) {
+          if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 8 && holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        const isVert = favToolbar.classList.contains('vertical');
+        const siblings = [...favItemsContainer.querySelectorAll('[data-fav-tool]')];
+        for (const sib of siblings) {
+          const otherId = sib.dataset.favTool;
+          if (otherId === tid) continue;
+          const rect = sib.getBoundingClientRect();
+          const hit = isVert
+            ? (touch.clientY >= rect.top && touch.clientY <= rect.bottom)
+            : (touch.clientX >= rect.left && touch.clientX <= rect.right);
+          if (hit) {
+            const fromIdx = TVStore.starredTools.indexOf(tid);
+            const toIdx = TVStore.starredTools.indexOf(otherId);
+            if (fromIdx !== -1 && toIdx !== -1 && fromIdx !== toIdx) {
+              TVStore.starredTools.splice(fromIdx, 1);
+              TVStore.starredTools.splice(toIdx, 0, tid);
+              hapticTick(12);
+              renderFavToolbar();
+              break;
+            }
+          }
+        }
+      }, { passive: false });
+
+      btn.addEventListener('touchend', (e) => {
+        if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+        if (isDraggingOrder) {
+          e.stopPropagation();
+          isDraggingOrder = false;
+          reorderingToolId = null;
+          TVStore.saveStarred();
+          renderFavToolbar();
+        }
+      });
+
+      btn.onclick = (e) => {
+        if (Date.now() - reorderingStartedAt < 450) return;
+        e.stopPropagation();
+        triggerFavoriteAction(tid);
+      };
+    });
+    setTimeout(clampMovableWidgetsInBounds, 10);
+  }
+
+  const favRotateBtn = document.getElementById('favRotateBtn');
+  if (favRotateBtn && favToolbar) {
+    favRotateBtn.onclick = () => {
+      const isVert = favToolbar.classList.contains('vertical');
+      favToolbar.classList.toggle('vertical', !isVert);
+      favToolbar.classList.toggle('horizontal', isVert);
+      setTimeout(clampMovableWidgetsInBounds, 10);
+    };
+  }
+
+  let activeDrawCat = 'Favorites';
+  function renderDrawingsSheet() {
+    const grid = document.getElementById('drawToolsGrid');
+    if (!grid) return;
+    const q = (document.getElementById('drawSearchInput')?.value || '').trim().toLowerCase();
+    const showFavChk = document.getElementById('showFavToolbarChk');
+    if (showFavChk) showFavChk.checked = TVStore.showFavToolbar;
+
+    const catKey = String(activeDrawCat || '').trim().toLowerCase();
+    let items = TVStore.drawingCatalog;
+
+    if (q) {
+      items = items.filter(t => t.name.toLowerCase().includes(q) || t.cat.toLowerCase().includes(q));
+    } else if (catKey === 'favorites') {
+      items = items.filter(t => TVStore.starredTools.includes(t.id));
+    } else if (catKey === 'tools' || catKey === 'all') {
+      items = TVStore.drawingCatalog;
+    } else if (catKey.includes('trend')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('trend'));
+    } else if (catKey.includes('fib') || catKey.includes('gann')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('fib') || t.cat.toLowerCase().includes('gann'));
+    } else if (catKey.includes('pattern')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('pattern'));
+    } else if (catKey.includes('position') || catKey.includes('predict')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('predict') || t.id === 'long' || t.id === 'short');
+    } else if (catKey.includes('shape')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('shape'));
+    } else if (catKey.includes('annot') || catKey.includes('text')) {
+      items = items.filter(t => t.cat.toLowerCase().includes('annot'));
+    } else {
+      items = items.filter(t => t.cat.toLowerCase() === catKey);
+    }
+
+    if (!items.length) {
+      grid.innerHTML = `<div style="padding:20px;color:var(--text-muted);text-align:center;">No tools here. Tap ★ on any tool to add to Favorites.</div>`;
+      return;
+    }
+
+    grid.innerHTML = `<div class="draw-cards-grid">` + items.map(t => {
+      const starred = TVStore.starredTools.includes(t.id);
+      const isSelected = TVStore.activeTool === t.id;
+      return `
+        <div class="tool-card ${isSelected ? 'active' : ''}" data-pick-tool="${t.id}">
+          <button type="button" class="star-pin-btn ${starred ? 'starred' : ''}" data-star-tool="${t.id}">${starred ? '★' : '☆'}</button>
+          ${t.svg}
+          <span>${t.name}</span>
+        </div>`;
+    }).join('') + `</div>`;
+
+    grid.querySelectorAll('[data-star-tool]').forEach(starBtn => {
+      starBtn.onclick = (e) => {
+        e.stopPropagation();
+        const tid = starBtn.dataset.starTool;
+        if (TVStore.starredTools.includes(tid)) TVStore.starredTools = TVStore.starredTools.filter(x => x !== tid);
+        else TVStore.starredTools.push(tid);
+        TVStore.saveStarred(); renderFavToolbar(); renderDrawingsSheet();
+      };
+    });
+
+    grid.querySelectorAll('[data-pick-tool]').forEach(card => {
+      card.onclick = () => {
+        triggerFavoriteAction(card.dataset.pickTool);
+        document.getElementById('drawingsSheet')?.classList.remove('open');
+      };
+    });
+  }
+
+  const cabDrawingsBtn = document.getElementById('cabDrawingsBtn');
+  if (cabDrawingsBtn) {
+    cabDrawingsBtn.onclick = () => {
+      closeAllPopovers(); renderDrawingsSheet();
+      document.getElementById('drawingsSheet')?.classList.add('open');
+    };
+  }
+  document.querySelectorAll('#drawCatTabs .stab').forEach(tab => {
+    tab.onclick = () => {
+      activeDrawCat = tab.dataset.dcat;
+      document.querySelectorAll('#drawCatTabs .stab').forEach(t => t.classList.toggle('active', t === tab));
+      renderDrawingsSheet();
+    };
+  });
+  const drawSearchInput = document.getElementById('drawSearchInput');
+  if (drawSearchInput) drawSearchInput.oninput = renderDrawingsSheet;
+  const showFavToolbarChk = document.getElementById('showFavToolbarChk');
+  if (showFavToolbarChk) {
+    showFavToolbarChk.onchange = (e) => { TVStore.showFavToolbar = e.target.checked; TVStore.saveStarred(); renderFavToolbar(); };
+  }
+
+  const TV_COLOR_MATRIX = [
+    ['#FFFFFF', '#E0E3EB', '#B2B5BE', '#9598A1', '#787B86', '#5D606B', '#434651', '#262626', '#131313', '#000000'],
+    ['#F23645', '#FF9800', '#FFEB3B', '#4CAF50', '#089981', '#00BCD4', '#2962FF', '#673AB7', '#9C27B0', '#E91E63'],
+    ['#FCCBCD', '#FFE0B2', '#FFF9C4', '#C8E6C9', '#ACE5DC', '#B2EBF2', '#BBD9FB', '#D1C4E9', '#E1BEE7', '#F8BBD0'],
+    ['#FAA1A4', '#FFCC80', '#FFF59D', '#A5D6A7', '#70CCBD', '#80DEEA', '#90BFF9', '#B39DDB', '#CE93D8', '#F48FB1'],
+    ['#F77C80', '#FFB74D', '#FFF176', '#81C784', '#42B5A2', '#4DD0E1', '#5B9CF6', '#9575CD', '#BA68C8', '#F06292'],
+    ['#F7525F', '#FFA726', '#FFEE58', '#66BB6A', '#22AB94', '#26C6DA', '#3179F5', '#7E57C2', '#AB47BC', '#EC407A'],
+    ['#B22833', '#F57C00', '#FBC02D', '#388E3C', '#056656', '#0097A7', '#1848CC', '#512DA8', '#7B1FA2', '#C2185B'],
+    ['#801922', '#E65100', '#F57F17', '#1B5E20', '#00332A', '#006064', '#0C3299', '#311B92', '#4A148C', '#880E4F']
+  ];
+
+  function parseRgba(str) {
+    if (!str) return { hex: '#2962FF', alpha: 100 };
+    if (str.startsWith('#')) return { hex: str.slice(0, 7).toUpperCase(), alpha: 100 };
+    const m = str.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+    if (!m) return { hex: '#2962FF', alpha: 100 };
+    const toHex = (n) => Number(n).toString(16).padStart(2, '0').toUpperCase();
+    return { hex: `#${toHex(m[1])}${toHex(m[2])}${toHex(m[3])}`, alpha: m[4] !== undefined ? Math.round(Number(m[4]) * 100) : 100 };
+  }
+
+  function buildRgba(hex, alphaPct) {
+    const clean = String(hex || '#2962FF').replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16) || 0;
+    const g = parseInt(clean.slice(2, 4), 16) || 0;
+    const b = parseInt(clean.slice(4, 6), 16) || 0;
+    const a = Math.max(0, Math.min(1, Number(alphaPct) / 100));
+    return `rgba(${r}, ${g}, ${b}, ${Number(a.toFixed(2))})`;
+  }
+
+  const palettePopover = document.getElementById('tvColorPalettePopover');
+  const cpSwatchesGrid = document.getElementById('cpSwatchesGrid');
+  const cpOpacitySlider = document.getElementById('cpOpacitySlider');
+  const cpOpacityVal = document.getElementById('cpOpacityVal');
+  const cpCustomHexInp = document.getElementById('cpCustomHexInp');
+  const cpHexPreview = document.getElementById('cpHexPreview');
+
+  let activeColorCallback = null;
+  let activeColorAnchorBtn = null;
+  let currentPaletteHex = '#2962FF';
+  let currentPaletteAlpha = 100;
+
+  function cleanHex6(val) {
+    const s = String(val || '').trim().toUpperCase();
+    return /^#[0-9A-F]{6}$/.test(s) ? s : '#2962FF';
+  }
+
+  function updateOpacitySliderTrack() {
+    if (!cpOpacitySlider) return;
+    cpOpacitySlider.style.background = `linear-gradient(90deg, ${buildRgba(currentPaletteHex, 5)} 0%, ${buildRgba(currentPaletteHex, 100)} 100%)`;
+  }
+
+  function highlightSelectedSwatchCell() {
+    if (!cpSwatchesGrid) return;
+    cpSwatchesGrid.querySelectorAll('.cp-cell').forEach(cell => {
+      cell.classList.toggle('selected', String(cell.dataset.cpHex || '').toUpperCase() === currentPaletteHex);
+    });
+  }
+
+  function commitColorAndOpacity() {
+    const rgba = buildRgba(currentPaletteHex, currentPaletteAlpha);
+
+    if (activeColorAnchorBtn && activeColorAnchorBtn.classList.contains('tv-swatch-btn')) {
+      activeColorAnchorBtn.style.background = rgba;
+      activeColorAnchorBtn.dataset.rgba = rgba;
+    }
+
+    const p = activePane();
+    const d = p?.drawings?.find(x => x.id === p.selectedDrawingId);
+
+    if (activeColorAnchorBtn && ['objStrokeColorBtn', 'objFillColorBtn'].includes(activeColorAnchorBtn.id) && d) {
+      const isPos = d.type === 'long' || d.type === 'short';
+      if (activeColorAnchorBtn.id === 'objStrokeColorBtn') {
+        if (isPos) {
+          d.tpColor = rgba;
+          TVStore.setLastPosColors(rgba, null);
+        } else {
+          d.color = rgba;
+          d.textColor = rgba;
+          TVStore.setLastToolColor(rgba);
+        }
+      } else if (activeColorAnchorBtn.id === 'objFillColorBtn') {
+        if (isPos) {
+          d.slColor = rgba;
+          TVStore.setLastPosColors(null, rgba);
+        } else {
+          d.fillColor = rgba;
+          d.fillEnabled = true;
+          TVStore.setLastToolFill(rgba);
+        }
+      }
+      updateObjectEditBar();
+      p.saveDrawings();
+      p.scheduleOverlayDraw();
+    } else if (typeof activeColorCallback === 'function') {
+      activeColorCallback(rgba);
+      if (p) {
+        p.saveDrawings();
+        p.scheduleOverlayDraw();
+      }
+    }
+  }
+
+  function closePalettePopoverCleanly() {
+    if (!palettePopover) return;
+    palettePopover.classList.remove('open');
+    palettePopover.style.display = 'none';
+    setTimeout(() => {
+      if (!palettePopover.classList.contains('open')) {
+        palettePopover.style.display = '';
+      }
+    }, 20);
+  }
+
+  function ensurePaletteOkButton() {
+    if (!palettePopover) return;
+    let okWrap = document.getElementById('cpConfirmOkWrap');
+    if (!okWrap) {
+      okWrap = document.createElement('div');
+      okWrap.id = 'cpConfirmOkWrap';
+      okWrap.style.cssText = 'display:flex;justify-content:flex-end;margin-top:8px;position:relative;z-index:10020;pointer-events:auto;';
+      okWrap.innerHTML = `<button type="button" id="cpConfirmOkBtn" class="obj-btn on" style="padding:6px 18px;font-size:12px;font-weight:700;cursor:pointer;pointer-events:auto;position:relative;z-index:10025;">OK</button>`;
+      palettePopover.appendChild(okWrap);
+    }
+
+    const okBtn = document.getElementById('cpConfirmOkBtn');
+    if (okBtn) {
+      okBtn.disabled = false;
+      okBtn.style.pointerEvents = 'auto';
+      okBtn.style.position = 'relative';
+      okBtn.style.zIndex = '10025';
+
+      if (!okBtn.dataset.boundOk) {
+        okBtn.dataset.boundOk = '1';
+        const handleOk = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          commitColorAndOpacity();
+          closePalettePopoverCleanly();
+        };
+        okBtn.addEventListener('pointerdown', handleOk, { capture: true });
+        okBtn.addEventListener('touchstart', handleOk, { capture: true, passive: false });
+        okBtn.addEventListener('click', handleOk, { capture: true });
+      }
+    }
+  }
+
+  ensurePaletteOkButton();
+
+  function renderPaletteSwatches() {
+    if (!cpSwatchesGrid) return;
+    cpSwatchesGrid.innerHTML = TV_COLOR_MATRIX.flat().map(hex => `
+      <div class="cp-cell ${hex === currentPaletteHex ? 'selected' : ''}" data-cp-hex="${hex}" style="background:${hex};"></div>
+    `).join('');
+  }
+
+  function openColorPalette(anchorBtn, initialColorStr, onChange) {
+    if (!palettePopover) return;
+    palettePopover.style.display = '';
+    ensurePaletteOkButton();
+    document.getElementById('toolTemplatesPopover')?.classList.remove('open');
+    activeColorAnchorBtn = anchorBtn;
+    activeColorCallback = onChange;
+
+    const parsed = parseRgba(initialColorStr || anchorBtn.dataset.rgba || '#2962FF');
+    currentPaletteHex = cleanHex6(parsed.hex);
+    currentPaletteAlpha = Math.max(0, Math.min(100, Number(parsed.alpha) || 100));
+
+    if (cpOpacitySlider) cpOpacitySlider.value = currentPaletteAlpha;
+    if (cpOpacityVal) cpOpacityVal.textContent = currentPaletteAlpha + '%';
+    if (cpHexPreview) cpHexPreview.textContent = currentPaletteHex;
+    if (cpCustomHexInp) cpCustomHexInp.value = currentPaletteHex;
+
+    updateOpacitySliderTrack();
+    renderPaletteSwatches();
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const left = Math.max(8, Math.min(window.innerWidth - 276, rect.left - 90));
+    const top = rect.bottom + 8 + 275 > window.innerHeight ? Math.max(10, rect.top - 280) : rect.bottom + 8;
+
+    palettePopover.style.zIndex = '10010';
+    palettePopover.style.left = left + 'px';
+    palettePopover.style.top = top + 'px';
+    palettePopover.classList.add('open');
+  }
+
+  if (palettePopover) {
+    palettePopover.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#cpConfirmOkBtn')) return;
+      e.stopPropagation();
+    });
+    palettePopover.addEventListener('click', (e) => {
+      if (e.target.closest('#cpConfirmOkBtn')) return;
+      e.stopPropagation();
+    });
+  }
+
+  if (cpSwatchesGrid) {
+    cpSwatchesGrid.addEventListener('click', (e) => {
+      const cell = e.target.closest('.cp-cell');
+      if (!cell) return;
+      e.preventDefault();
+      e.stopPropagation();
+      currentPaletteHex = cleanHex6(cell.dataset.cpHex);
+      if (cpHexPreview) cpHexPreview.textContent = currentPaletteHex;
+      if (cpCustomHexInp) cpCustomHexInp.value = currentPaletteHex;
+      highlightSelectedSwatchCell();
+      updateOpacitySliderTrack();
+      commitColorAndOpacity();
+    });
+  }
+
+  if (cpOpacitySlider) {
+    const applySliderNow = () => {
+      if (!palettePopover?.classList.contains('open')) return;
+      currentPaletteAlpha = Math.max(0, Math.min(100, Number(cpOpacitySlider.value)));
+      if (cpOpacityVal) cpOpacityVal.textContent = currentPaletteAlpha + '%';
+      commitColorAndOpacity();
+    };
+
+    cpOpacitySlider.addEventListener('input', applySliderNow);
+    cpOpacitySlider.addEventListener('change', applySliderNow);
+    cpOpacitySlider.addEventListener('touchmove', (e) => {
+      e.stopPropagation();
+      const touch = e.touches?.[0];
+      if (!touch) return;
+      const rect = cpOpacitySlider.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (touch.clientX - rect.left) / rect.width));
+      cpOpacitySlider.value = Math.round(ratio * 100);
+      applySliderNow();
+    }, { passive: true });
+  }
+
+  if (cpCustomHexInp) {
+    cpCustomHexInp.addEventListener('input', (e) => {
+      const val = String(e.target.value || '').trim().toUpperCase();
+      if (/^#[0-9A-F]{6}$/.test(val)) {
+        currentPaletteHex = val;
+        if (cpHexPreview) cpHexPreview.textContent = currentPaletteHex;
+        highlightSelectedSwatchCell();
+        updateOpacitySliderTrack();
+        commitColorAndOpacity();
+      }
+    });
+  }
+
+  const objEditBar = document.getElementById('objectEditBar');
+  const toolTplPopover = document.getElementById('toolTemplatesPopover');
+  const toolContextSheet = document.getElementById('toolContextSheet');
+  const saveTplNameModal = document.getElementById('saveTplNameModal');
+
+  if (saveTplNameModal) saveTplNameModal.style.zIndex = '220';
+  if (toolTplPopover) toolTplPopover.style.zIndex = '215';
+
+  let pendingTemplateSnapshot = null;
+  let pendingTemplateToolType = null;
+  let currentTplMenuToolType = 'trend';
+
+  function getToolStyleSnapshot(d) {
+    return {
+      color: d.color || '#2962FF',
+      fillColor: d.fillColor || 'rgba(41, 98, 255, 0.2)',
+      fillEnabled: d.fillEnabled !== false,
+      tpColor: d.tpColor || 'rgba(8, 153, 129, 0.26)',
+      slColor: d.slColor || 'rgba(242, 54, 69, 0.26)',
+      layerOrder: d.layerOrder || 'back',
+      compactStats: !!d.compactStats,
+      alwaysShowStats: !!d.alwaysShowStats,
+      midPoint: !!d.midPoint,
+      priceLabels: !!d.priceLabels,
+      width: d.width || 2,
+      dash: d.dash || 'solid',
+      extLeft: !!d.extLeft,
+      extRight: !!d.extRight,
+      text: d.text || '',
+      textColor: d.textColor || d.color || '#D1D4DC',
+      fontSize: Number(d.fontSize) || 12,
+      textBold: d.textBold !== false,
+      textItalic: !!d.textItalic,
+      textVAlign: d.textVAlign || 'middle',
+      textHAlign: d.textHAlign || 'center',
+      visibleAllTfs: d.visibleAllTfs !== false,
+      visibleTfs: Array.isArray(d.visibleTfs) ? [...d.visibleTfs] : null
+    };
+  }
+
+  function applyToolStyleSnapshot(d, snap) {
+    if (!d || !snap) return;
+    d.color = snap.color; d.fillColor = snap.fillColor; d.fillEnabled = snap.fillEnabled !== false;
+    if (snap.tpColor) d.tpColor = snap.tpColor;
+    if (snap.slColor) d.slColor = snap.slColor;
+    if (snap.layerOrder) d.layerOrder = snap.layerOrder;
+    d.compactStats = !!snap.compactStats; d.alwaysShowStats = !!snap.alwaysShowStats;
+    d.midPoint = !!snap.midPoint; d.priceLabels = !!snap.priceLabels;
+    d.width = snap.width || 2; d.dash = snap.dash || 'solid';
+    d.extLeft = !!snap.extLeft; d.extRight = !!snap.extRight;
+    if (typeof snap.text === 'string' && snap.text.length > 0) d.text = snap.text;
+    d.textColor = snap.textColor || snap.color;
+    d.fontSize = Number(snap.fontSize) || 12;
+    d.textBold = snap.textBold !== false; d.textItalic = !!snap.textItalic;
+    d.textVAlign = snap.textVAlign || 'middle'; d.textHAlign = snap.textHAlign || 'center';
+    d.visibleAllTfs = snap.visibleAllTfs !== false;
+    d.visibleTfs = Array.isArray(snap.visibleTfs) ? [...snap.visibleTfs] : null;
+  }
+
+  function purgeDeletedFromStore() {
+    if (!TVStore.toolTemplates || typeof TVStore.toolTemplates !== 'object') return;
+    Object.keys(TVStore.toolTemplates).forEach(tType => {
+      const group = TVStore.toolTemplates[tType];
+      if (!group || typeof group !== 'object') return;
+      Object.keys(group).forEach(name => {
+        if (deletedTemplateTombstones.has(makeTplTombstoneKey(tType, name))) {
+          delete group[name];
+        }
+      });
+    });
+  }
+
+  function syncToolTemplatesStorageDirectly() {
+    purgeDeletedFromStore();
+    try {
+      localStorage.setItem('tvfb_tool_templates_v2', JSON.stringify(TVStore.toolTemplates));
+      localStorage.removeItem('tvfb_tool_templates_v1');
+      if (TVStore.currentUser?.email) {
+        const vaultKey = 'tvfb_cloud_vault_' + String(TVStore.currentUser.email).trim().toLowerCase();
+        const rawVault = localStorage.getItem(vaultKey);
+        if (rawVault) {
+          const parsedVault = JSON.parse(rawVault);
+          parsedVault.toolTemplates = TVStore.toolTemplates;
+          parsedVault.updatedAt = Date.now();
+          localStorage.setItem(vaultKey, JSON.stringify(parsedVault));
+        }
+      }
+    } catch (_) {}
+  }
+
+  function moveTemplatePosition(toolType, tplName, delta) {
+    purgeDeletedFromStore();
+    const map = TVStore.toolTemplates[toolType];
+    if (!map || typeof map !== 'object') return;
+    const keys = Object.keys(map);
+    const idx = keys.indexOf(tplName);
+    if (idx === -1) return;
+    const targetIdx = idx + delta;
+    if (targetIdx < 0 || targetIdx >= keys.length) return;
+    const nextKeys = [...keys];
+    const [picked] = nextKeys.splice(idx, 1);
+    nextKeys.splice(targetIdx, 0, picked);
+    const reordered = {};
+    nextKeys.forEach(k => { reordered[k] = map[k]; });
+    TVStore.toolTemplates[toolType] = reordered;
+    syncToolTemplatesStorageDirectly();
+    renderToolTemplatesPopover();
+    showToast(delta < 0 ? `Moved "${tplName}" up` : `Moved "${tplName}" down`);
+  }
+
+  function deleteTemplateReliable(toolType, tplName) {
+    deletedTemplateTombstones.add(makeTplTombstoneKey(toolType, tplName));
+    saveDeletedTombstones(deletedTemplateTombstones);
+
+    if (TVStore.toolTemplates[toolType]) {
+      const nextTypeMap = {};
+      Object.entries(TVStore.toolTemplates[toolType]).forEach(([k, v]) => {
+        if (k !== tplName && !deletedTemplateTombstones.has(makeTplTombstoneKey(toolType, k))) {
+          nextTypeMap[k] = v;
+        }
+      });
+      TVStore.toolTemplates[toolType] = nextTypeMap;
+    }
+
+    syncToolTemplatesStorageDirectly();
+    renderToolTemplatesPopover();
+    showToast(`Deleted "${tplName}"`);
+  }
+
+  function applyTemplateByName(toolType, tplName) {
+    purgeDeletedFromStore();
+    if (deletedTemplateTombstones.has(makeTplTombstoneKey(toolType, tplName))) return;
+    const snap = TVStore.getTemplatesForTool(toolType)[tplName];
+    const curP = activePane();
+    const curD = curP.drawings.find(x => x.id === curP.selectedDrawingId);
+    if (!curD || !snap) return;
+    const beforeArr = JSON.parse(JSON.stringify(curP.drawings));
+    applyToolStyleSnapshot(curD, snap);
+    TVHistory?.saveBefore(curP, beforeArr);
+    updateObjectEditBar();
+    curP.saveDrawings();
+    curP.scheduleOverlayDraw();
+    toolTplPopover?.classList.remove('open');
+    showToast(`Applied "${tplName}"`);
+  }
+
+  function renderToolTemplatesPopover() {
+    purgeDeletedFromStore();
+    const listEl = document.getElementById('toolTemplatesList');
+    const headEl = document.getElementById('toolTplHeaderTitle');
+    if (!listEl) return;
+    const p = activePane();
+    const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    const toolType = d?.type || currentTplMenuToolType || 'trend';
+    currentTplMenuToolType = toolType;
+    const meta = TVStore.drawingCatalog.find(t => t.id === toolType);
+    if (headEl) headEl.textContent = `${meta ? meta.name : toolType} Templates`;
+
+    const names = Object.keys(TVStore.getTemplatesForTool(toolType)).filter(
+      name => !deletedTemplateTombstones.has(makeTplTombstoneKey(toolType, name))
+    );
+
+    if (!names.length) {
+      listEl.innerHTML = `<div style="padding:10px;color:var(--text-muted);text-align:center;font-size:11px;">No ${meta ? meta.name : toolType} templates</div>`;
+      return;
+    }
+
+    listEl.innerHTML = names.map((name, index) => {
+      const enc = encodeURIComponent(name);
+      return `
+        <div class="tool-tpl-item" data-tpl-name="${enc}">
+          <span class="tpl-tap-name" data-apply-ttpl="${enc}" style="flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:4px 0;">${name}</span>
+          <div style="display:flex;gap:3px;align-items:center;flex-shrink:0;">
+            <button type="button" class="obj-btn" data-move-ttpl="${enc}" data-delta="-1" ${index === 0 ? 'disabled style="padding:2px 6px;font-size:11px;opacity:0.35;"' : 'style="padding:2px 6px;font-size:11px;"'} title="Move Up">↑</button>
+            <button type="button" class="obj-btn" data-move-ttpl="${enc}" data-delta="1" ${index === names.length - 1 ? 'disabled style="padding:2px 6px;font-size:11px;opacity:0.35;"' : 'style="padding:2px 6px;font-size:11px;"'} title="Move Down">↓</button>
+            <button type="button" class="obj-btn" data-del-ttpl="${enc}" style="padding:2px 7px;font-size:11px;color:var(--bear);" title="Delete">✕</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  const tplListContainer = document.getElementById('toolTemplatesList');
+  if (tplListContainer) {
+    tplListContainer.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('[data-del-ttpl], [data-move-ttpl], [data-apply-ttpl]')) {
+        e.stopPropagation(); e.stopImmediatePropagation();
+      }
+    }, true);
+    tplListContainer.addEventListener('click', (e) => {
+      e.stopPropagation(); e.stopImmediatePropagation();
+      const delBtn = e.target.closest('[data-del-ttpl]');
+      if (delBtn) { deleteTemplateReliable(currentTplMenuToolType, decodeURIComponent(delBtn.dataset.delTtpl)); return; }
+      const moveBtn = e.target.closest('[data-move-ttpl]');
+      if (moveBtn) { if (!moveBtn.disabled) moveTemplatePosition(currentTplMenuToolType, decodeURIComponent(moveBtn.dataset.moveTtpl), Number(moveBtn.dataset.delta || 0)); return; }
+      const applyTarget = e.target.closest('[data-apply-ttpl]');
+      if (applyTarget) applyTemplateByName(currentTplMenuToolType, decodeURIComponent(applyTarget.dataset.applyTtpl));
+    });
+  }
+
+  if (toolTplPopover) {
+    toolTplPopover.addEventListener('pointerdown', (e) => e.stopPropagation());
+    toolTplPopover.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  function openTemplatesPopoverNear(anchorEl) {
+    if (!toolTplPopover) return;
+    document.getElementById('tvColorPalettePopover')?.classList.remove('open');
+    toolContextSheet?.classList.remove('open');
+    const p = activePane();
+    const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    currentTplMenuToolType = d?.type || 'trend';
+    const rect = anchorEl ? anchorEl.getBoundingClientRect() : { left: window.innerWidth / 2 - 130, bottom: 52 };
+    const left = Math.max(8, Math.min(window.innerWidth - 272, rect.left - 20));
+    const top = rect.bottom + 8 + 220 > window.innerHeight ? Math.max(12, rect.top - 220) : rect.bottom + 8;
+    toolTplPopover.style.left = left + 'px'; toolTplPopover.style.top = top + 'px';
+    toolTplPopover.style.transform = 'none'; toolTplPopover.classList.add('open');
+    renderToolTemplatesPopover();
+  }
+
+  document.getElementById('objTemplatesBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!toolTplPopover) return;
+    if (toolTplPopover.classList.contains('open')) toolTplPopover.classList.remove('open');
+    else openTemplatesPopoverNear(e.currentTarget);
+  });
+
+  document.getElementById('openSaveToolTplPromptBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const p = activePane();
+    const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    if (!d) return;
+    pendingTemplateSnapshot = getToolStyleSnapshot(d);
+    pendingTemplateToolType = d.type;
+    toolTplPopover?.classList.remove('open');
+    const inp = document.getElementById('tplSaveInputBox');
+    if (inp) inp.value = '';
+    saveTplNameModal?.classList.add('open');
+    setTimeout(() => inp?.focus(), 40);
+  });
+
+  document.getElementById('confirmSaveTplNameBtn')?.addEventListener('click', () => {
+    const inp = document.getElementById('tplSaveInputBox');
+    const name = (inp?.value || '').trim();
+    if (!name || !pendingTemplateSnapshot || !pendingTemplateToolType) return;
+    deletedTemplateTombstones.delete(makeTplTombstoneKey(pendingTemplateToolType, name));
+    saveDeletedTombstones(deletedTemplateTombstones);
+    TVStore.saveTemplateForTool(pendingTemplateToolType, name, pendingTemplateSnapshot);
+    syncToolTemplatesStorageDirectly();
+    saveTplNameModal?.classList.remove('open');
+    pendingTemplateSnapshot = null; pendingTemplateToolType = null;
+    showToast(`Saved "${name}"`);
+  });
+
+  document.getElementById('resetToolToDefaultBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const p = activePane();
+    const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    if (!d) return;
+    const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+    applyToolStyleSnapshot(d, {
+      color: '#2962FF', fillColor: 'rgba(41, 98, 255, 0.2)', fillEnabled: true,
+      tpColor: 'rgba(8, 153, 129, 0.25)', slColor: 'rgba(242, 54, 69, 0.25)',
+      layerOrder: 'back', compactStats: false, alwaysShowStats: false, midPoint: false, priceLabels: false,
+      width: 2, dash: 'solid', extLeft: false, extRight: false, text: '',
+      textColor: '#2962FF', fontSize: 12, textBold: true, textItalic: false,
+      textVAlign: 'middle', textHAlign: 'center', visibleAllTfs: true, visibleTfs: null
+    });
+    TVHistory?.saveBefore(p, beforeArr);
+    updateObjectEditBar(); p.saveDrawings(); p.scheduleOverlayDraw();
+    toolTplPopover?.classList.remove('open'); showToast('Default applied');
+  });
+
+  function updateDashButtonPreview(dash) {
+    const btn = document.getElementById('objDashQuickBtn');
+    if (!btn) return;
+    if (dash === 'dashed') btn.innerHTML = `<svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12" stroke-width="2" stroke-dasharray="4 3"/></svg>`;
+    else if (dash === 'dotted') btn.innerHTML = `<svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12" stroke-width="2" stroke-dasharray="1.5 3"/></svg>`;
+    else btn.innerHTML = `<svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12" stroke-width="2"/></svg>`;
+  }
+
+  function updateObjectEditBar() {
+    const p = activePane();
+    const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    if (!d) {
+      objEditBar?.classList.remove('show'); toolTplPopover?.classList.remove('open');
+      p.syncOverlayInteractivity(); updateMenuProfileStats(); return;
+    }
+    objEditBar?.classList.add('show'); p.syncOverlayInteractivity();
+    const isPos = d.type === 'long' || d.type === 'short';
+    const strokeCol = isPos ? (d.tpColor || TVStore.lastPosTpColor) : (d.color || TVStore.lastToolColor);
+    const fillCol = isPos ? (d.slColor || TVStore.lastPosSlColor) : (d.fillColor || TVStore.lastToolFill);
+    const wVal = d.width || 2; const dashVal = d.dash || 'solid';
+    const strokeBar = document.getElementById('objStrokeBar');
+    const fillBar = document.getElementById('objFillBar');
+    const widthBtn = document.getElementById('objWidthQuickBtn');
+    if (strokeBar) strokeBar.style.background = strokeCol;
+    if (fillBar) fillBar.style.background = fillCol;
+    if (widthBtn) widthBtn.textContent = `${wVal}px`;
+    updateDashButtonPreview(dashVal); updateMenuProfileStats();
+  }
+
+  const objStrokeColorBtn = document.getElementById('objStrokeColorBtn');
+  if (objStrokeColorBtn) {
+    objStrokeColorBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+      const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+      const isPos = d.type === 'long' || d.type === 'short';
+      openColorPalette(e.currentTarget, isPos ? (d.tpColor || TVStore.lastPosTpColor) : (d.color || TVStore.lastToolColor), (newRgba) => {
+        if (isPos) { d.tpColor = newRgba; TVStore.setLastPosColors(newRgba, null); }
+        else { d.color = newRgba; d.textColor = newRgba; TVStore.setLastToolColor(newRgba); }
+        TVHistory?.saveBefore(p, beforeArr);
+        updateObjectEditBar(); p.saveDrawings(); p.scheduleOverlayDraw();
+      });
+    };
+  }
+
+  const objFillColorBtn = document.getElementById('objFillColorBtn');
+  if (objFillColorBtn) {
+    objFillColorBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+      const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+      const isPos = d.type === 'long' || d.type === 'short';
+      openColorPalette(e.currentTarget, isPos ? (d.slColor || TVStore.lastPosSlColor) : (d.fillColor || TVStore.lastToolFill), (newRgba) => {
+        if (isPos) { d.slColor = newRgba; TVStore.setLastPosColors(null, newRgba); }
+        else { d.fillColor = newRgba; d.fillEnabled = true; TVStore.setLastToolFill(newRgba); }
+        TVHistory?.saveBefore(p, beforeArr);
+        updateObjectEditBar(); p.saveDrawings(); p.scheduleOverlayDraw();
+      });
+    };
+  }
+
+  const objTextQuickBtn = document.getElementById('objTextQuickBtn');
+  if (objTextQuickBtn) objTextQuickBtn.onclick = (e) => { e.stopPropagation(); openDrawingEditModal('text'); };
+
+  const objWidthQuickBtn = document.getElementById('objWidthQuickBtn');
+  if (objWidthQuickBtn) {
+    objWidthQuickBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+      const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+      const widths = [1, 2, 3, 4];
+      d.width = widths[(widths.indexOf(Number(d.width || 2)) + 1) % widths.length];
+      TVHistory?.saveBefore(p, beforeArr);
+      updateObjectEditBar(); p.saveDrawings(); p.scheduleOverlayDraw();
+    };
+  }
+
+  const objDashQuickBtn = document.getElementById('objDashQuickBtn');
+  if (objDashQuickBtn) {
+    objDashQuickBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+      const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+      const styles = ['solid', 'dashed', 'dotted'];
+      d.dash = styles[(styles.indexOf(d.dash || 'solid') + 1) % styles.length];
+      TVHistory?.saveBefore(p, beforeArr);
+      updateObjectEditBar(); p.saveDrawings(); p.scheduleOverlayDraw();
+    };
+  }
+
+  const objSettingsModalBtn = document.getElementById('objSettingsModalBtn');
+  if (objSettingsModalBtn) {
+    objSettingsModalBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+      openDrawingEditModal(d && (d.type === 'long' || d.type === 'short') ? 'inputs' : 'style');
+    };
+  }
+
+  document.getElementById('objMoreActionsBtn')?.addEventListener('click', (e) => {
+    e.stopPropagation(); closeAllPopovers();
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+    document.getElementById('ctxReverseBtn')?.classList.toggle('hidden', !(d.type === 'long' || d.type === 'short'));
+    const lockLbl = document.getElementById('ctxLockLabel');
+    if (lockLbl) lockLbl.textContent = d.locked ? '🔓 Unlock' : '🔒 Lock';
+    toolContextSheet?.classList.add('open');
+  });
+
+  document.getElementById('ctxTemplateBtn')?.addEventListener('click', () => { toolContextSheet?.classList.remove('open'); openTemplatesPopoverNear(document.getElementById('objTemplatesBtn')); });
+  document.getElementById('ctxVisibilityBtn')?.addEventListener('click', () => { toolContextSheet?.classList.remove('open'); openDrawingEditModal('visibility'); });
+  document.getElementById('ctxCloneBtn')?.addEventListener('click', () => {
+    toolContextSheet?.classList.remove('open');
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+    const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+    const cloned = JSON.parse(JSON.stringify(d));
+    cloned.id = 'd_' + Date.now(); cloned.locked = false;
+    cloned.y1 = Math.min(0.92, (cloned.y1 || 0.5) + 0.04); cloned.y2 = Math.min(0.92, (cloned.y2 || 0.5) + 0.04);
+    if (cloned.y3 != null) cloned.y3 = Math.min(0.95, cloned.y3 + 0.04);
+    const ptsPx = p.getDrawingPointsPx(cloned);
+    const a1 = p.screenToAnchor(ptsPx.x1 + 14, ptsPx.y1 + 16);
+    const a2 = p.screenToAnchor(ptsPx.x2 + 14, ptsPx.y2 + 16);
+    cloned.p1 = a1.price; cloned.p2 = a2.price;
+    if (cloned.p3 != null) { const a3 = p.screenToAnchor(ptsPx.x2 + 14, ptsPx.y3 + 16); cloned.p3 = a3.price; }
+    p.drawings.push(cloned);
+    TVHistory?.saveBefore(p, beforeArr);
+    p.selectedDrawingId = cloned.id;
+    p.saveDrawings(); updateObjectEditBar(); p.scheduleOverlayDraw(); showToast('Cloned');
+  });
+
+  document.getElementById('ctxReverseBtn')?.addEventListener('click', () => {
+    toolContextSheet?.classList.remove('open');
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+    if (!d || (d.type !== 'long' && d.type !== 'short')) return;
+    const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+    d.type = d.type === 'long' ? 'short' : 'long';
+    const entry = Number(d.p1 ?? 0), oldTp = Number(d.p2 ?? entry), oldSl = Number(d.p3 ?? entry);
+    const tpDiff = Math.abs(oldTp - entry), slDiff = Math.abs(entry - oldSl);
+    if (d.type === 'long') { d.p2 = entry + tpDiff; d.p3 = entry - slDiff; }
+    else { d.p2 = entry - tpDiff; d.p3 = entry + slDiff; }
+    const tmpY = d.y2; d.y2 = d.y3; d.y3 = tmpY;
+    TVHistory?.saveBefore(p, beforeArr);
+    p.saveDrawings(); updateObjectEditBar(); p.scheduleOverlayDraw(); showToast(`Reversed to ${d.type.toUpperCase()}`);
+  });
+
+  document.getElementById('ctxLockBtn')?.addEventListener('click', () => {
+    toolContextSheet?.classList.remove('open');
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+    d.locked = !d.locked; p.saveDrawings(); updateObjectEditBar(); p.scheduleOverlayDraw(); showToast(d.locked ? 'Locked' : 'Unlocked');
+  });
+
+  document.getElementById('ctxHideBtn')?.addEventListener('click', () => {
+    toolContextSheet?.classList.remove('open');
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+    const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+    d.hidden = true;
+    TVHistory?.saveBefore(p, beforeArr);
+    p.selectedDrawingId = null;
+    p.saveDrawings(); updateObjectEditBar(); p.scheduleOverlayDraw(); showToast('Hidden (tap Undo to restore)');
+  });
+
+  document.getElementById('ctxRemoveBtn')?.addEventListener('click', () => { toolContextSheet?.classList.remove('open'); document.getElementById('objDeleteBtn')?.click(); });
+  document.getElementById('ctxSettingsBtn')?.addEventListener('click', () => { toolContextSheet?.classList.remove('open'); document.getElementById('objSettingsModalBtn')?.click(); });
+
+  const objDeleteBtn = document.getElementById('objDeleteBtn');
+  if (objDeleteBtn) {
+    objDeleteBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane();
+      if (!p) return;
+      const beforeArr = [...p.drawings];
+      p.drawings = p.drawings.filter(x => x.id !== p.selectedDrawingId);
+      TVHistory?.saveBefore(p, beforeArr);
+      p.selectedDrawingId = null;
+      updateObjectEditBar();
+      p.saveDrawings();
+      p.scheduleOverlayDraw();
+    };
+  }
+
+  const objDoneBtn = document.getElementById('objDoneBtn');
+  if (objDoneBtn) {
+    objDoneBtn.onclick = (e) => {
+      e.stopPropagation();
+      const p = activePane(); p.selectedDrawingId = null; setActiveTool('cursor');
+      updateObjectEditBar(); p.scheduleOverlayDraw();
+    };
+  }
+
+  let draftEditLineCol = '#2962FF', draftEditFillCol = 'rgba(41, 98, 255, 0.2)', draftEditTextCol = '#D1D4DC';
+  let draftPosTpCol = 'rgba(8, 153, 129, 0.25)', draftPosSlCol = 'rgba(242, 54, 69, 0.25)';
+  let draftTextBold = true, draftTextItalic = false;
+
+  function syncVisibilityControlsUI(allTfs, tfList) {
+    const allChk = document.getElementById('deVisAllChk');
+    const tfBoxes = [...document.querySelectorAll('#deVisTfGrid input[data-vistf]')];
+    if (allChk) allChk.checked = !!allTfs;
+    tfBoxes.forEach(cb => { cb.checked = allTfs ? true : (Array.isArray(tfList) && tfList.includes(cb.dataset.vistf)); cb.disabled = !!allTfs; });
+  }
+
+  function switchDrawingEditTab(targetTab) {
+    document.querySelectorAll('#drawEditTabs .stab').forEach(t => t.classList.toggle('active', t.dataset.detab === targetTab));
+    document.querySelectorAll('.de-pane').forEach(pane => { pane.style.display = pane.id === 'de-' + targetTab ? (targetTab === 'style' ? 'block' : 'flex') : 'none'; });
+  }
+
+  function ensurePositionLayerControl() {
+    const extraBox = document.getElementById('dePositionExtraBox');
+    if (!extraBox || document.getElementById('dePosLayerSelect')) return;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin-top:6px;';
+    row.innerHTML = `
+      <span style="font-size:11px;color:var(--text-muted);">Position Layer</span>
+      <select id="dePosLayerSelect" class="ticket-inp" style="max-width:130px;padding:4px 8px;font-size:11px;">
+        <option value="back">Back of</option>
+        <option value="front">Front of</option>
+      </select>
+    `;
+    extraBox.appendChild(row);
+  }
+
+  function injectFontSize6And8() {
+    const fsRow =
+      document.getElementById('deFontSizeRow') ||
+      document.querySelector('.de-fs-btn')?.parentElement ||
+      null;
+    if (!fsRow) return;
+
+    [6, 8].forEach((sizeVal) => {
+      if (fsRow.querySelector(`[data-fs="${sizeVal}"]`)) return;
+      const sample = fsRow.querySelector('.de-fs-btn');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = sample ? sample.className.replace(/\bon\b/g, '').trim() : 'obj-btn de-fs-btn';
+      btn.dataset.fs = String(sizeVal);
+      btn.textContent = String(sizeVal);
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fsRow.querySelectorAll('.de-fs-btn').forEach(b => b.classList.remove('on'));
+        btn.classList.add('on');
+      });
+      fsRow.prepend(btn);
+    });
+  }
+
+  function openDrawingEditModal(initialTab = 'style') {
+    injectFontSize6And8();
+    const p = activePane(); const d = p.drawings.find(x => x.id === p.selectedDrawingId); if (!d) return;
+    const meta = TVStore.drawingCatalog.find(t => t.id === d.type);
+    const titleEl = document.getElementById('drawEditModalTitle');
+    if (titleEl) titleEl.textContent = d.isPriceAlert ? 'Price Alert Line' : (meta ? meta.name : 'Tool Settings');
+    const isPos = d.type === 'long' || d.type === 'short';
+    const isLineLike = ['trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel', 'fibchannel'].includes(d.type);
+    const isFillable = ['rect', 'circle', 'triangle', 'channel', 'pricerange'].includes(d.type);
+    document.getElementById('deTabInputsBtn')?.classList.toggle('hidden', !isPos);
+    const deStrokeRow = document.getElementById('deStrokeRow'), deFillRow = document.getElementById('deFillRow');
+    const deExtendRow = document.getElementById('deExtendRow'), deTrendExtrasRow = document.getElementById('deTrendExtrasRow');
+    const dePosExtraBox = document.getElementById('dePositionExtraBox');
+    if (deStrokeRow) deStrokeRow.style.display = isPos ? 'none' : 'flex';
+    if (deFillRow) deFillRow.style.display = isFillable ? 'flex' : 'none';
+    if (deExtendRow) deExtendRow.style.display = isLineLike ? 'flex' : 'none';
+    if (deTrendExtrasRow) deTrendExtrasRow.style.display = isLineLike ? 'flex' : 'none';
+    if (dePosExtraBox) { dePosExtraBox.classList.toggle('hidden', !isPos); dePosExtraBox.style.display = isPos ? 'flex' : 'none'; }
+    if (isPos) {
+      ensurePositionLayerControl();
+      document.getElementById('dePosAccountInp').value = d.accountSize || 1000;
+      document.getElementById('dePosLotInp').value = d.lotSize || 1;
+      document.getElementById('dePosRiskPctInp').value = d.riskPct || 1;
+      document.getElementById('dePosEntryPxInp').value = d.p1 != null ? Number(d.p1) : '';
+      document.getElementById('dePosTpPxInp').value = d.p2 != null ? Number(d.p2) : '';
+      document.getElementById('dePosSlPxInp').value = d.p3 != null ? Number(d.p3) : '';
+      document.getElementById('dePosCompactChk').checked = !!d.compactStats;
+      document.getElementById('dePosAlwaysStatsChk').checked = !!d.alwaysShowStats;
+      const layerSel = document.getElementById('dePosLayerSelect');
+      if (layerSel) layerSel.value = d.layerOrder === 'front' ? 'front' : 'back';
+    }
+    draftEditLineCol = d.color || TVStore.lastToolColor || '#2962FF';
+    draftEditFillCol = d.fillColor || TVStore.lastToolFill || 'rgba(41, 98, 255, 0.2)';
+    draftEditTextCol = d.textColor || d.color || '#D1D4DC';
+    draftPosTpCol = d.tpColor || TVStore.lastPosTpColor || 'rgba(8, 153, 129, 0.25)';
+    draftPosSlCol = d.slColor || TVStore.lastPosSlColor || 'rgba(242, 54, 69, 0.25)';
+    draftTextBold = d.textBold !== false; draftTextItalic = !!d.textItalic;
+
+    const lineBtn = document.getElementById('deLineColorBtn');
+    const fillBtn = document.getElementById('deFillColorBtn');
+    const textBtn = document.getElementById('deTextColorBtn');
+    const tpBtn = document.getElementById('dePosTpColorBtn');
+    const slBtn = document.getElementById('dePosSlColorBtn');
+
+    if (lineBtn) { lineBtn.style.background = draftEditLineCol; lineBtn.dataset.rgba = draftEditLineCol; }
+    if (fillBtn) { fillBtn.style.background = draftEditFillCol; fillBtn.dataset.rgba = draftEditFillCol; }
+    if (textBtn) { textBtn.style.background = draftEditTextCol; textBtn.dataset.rgba = draftEditTextCol; }
+    if (tpBtn) { tpBtn.style.background = draftPosTpCol; tpBtn.dataset.rgba = draftPosTpCol; }
+    if (slBtn) { slBtn.style.background = draftPosSlCol; slBtn.dataset.rgba = draftPosSlCol; }
+
+    document.getElementById('deFillEnabledChk').checked = d.fillEnabled !== false;
+    document.querySelectorAll('.de-w-btn').forEach(b => b.classList.toggle('on', b.dataset.w === String(d.width || 2)));
+    document.querySelectorAll('.de-d-btn').forEach(b => b.classList.toggle('on', b.dataset.d === (d.dash || 'solid')));
+    document.getElementById('deExtLeftChk').checked = !!d.extLeft;
+    document.getElementById('deExtRightChk').checked = !!d.extRight;
+    document.getElementById('deMidPointChk').checked = !!d.midPoint;
+    document.getElementById('dePriceLabelsChk').checked = !!d.priceLabels;
+    const fsVal = String(d.fontSize || 12);
+    document.querySelectorAll('.de-fs-btn').forEach(b => b.classList.toggle('on', b.dataset.fs === fsVal));
+    document.getElementById('deTextInp').value = d.text || '';
+    document.getElementById('deTextBoldBtn')?.classList.toggle('on', draftTextBold);
+    document.getElementById('deTextItalicBtn')?.classList.toggle('on', draftTextItalic);
+    const vaVal = d.textVAlign || 'middle', haVal = d.textHAlign || 'center';
+    document.querySelectorAll('.de-va-btn').forEach(b => b.classList.toggle('on', b.dataset.va === vaVal));
+    document.querySelectorAll('.de-ha-btn').forEach(b => b.classList.toggle('on', b.dataset.ha === haVal));
+    document.getElementById('deCoordP1Inp').value = d.p1 != null ? Number(d.p1) : '';
+    document.getElementById('deCoordP2Inp').value = d.p2 != null ? Number(d.p2) : '';
+    const p2Row = document.getElementById('deCoordP2Row');
+    if (p2Row) p2Row.style.display = d.p2 != null ? 'flex' : 'none';
+    const allTfs = d.visibleAllTfs !== false;
+    const tfArr = Array.isArray(d.visibleTfs) ? d.visibleTfs : ['60', '300', '900', '3600', '14400', '86400'];
+    syncVisibilityControlsUI(allTfs, tfArr);
+    switchDrawingEditTab((initialTab === 'inputs' && !isPos) ? 'style' : initialTab);
+    const modalEl = document.getElementById('drawingEditModal');
+    if (modalEl) {
+      modalEl.style.zIndex = '9985';
+      modalEl.classList.add('open');
+    }
+  }
+
+  injectFontSize6And8();
+
+  document.querySelectorAll('.de-fs-btn').forEach(btn => { btn.onclick = () => { document.querySelectorAll('.de-fs-btn').forEach(b => b.classList.remove('on')); btn.classList.add('on'); }; });
+  document.querySelectorAll('.de-va-btn').forEach(btn => { btn.onclick = () => { document.querySelectorAll('.de-va-btn').forEach(b => b.classList.remove('on')); btn.classList.add('on'); }; });
+  document.querySelectorAll('.de-ha-btn').forEach(btn => { btn.onclick = () => { document.querySelectorAll('.de-ha-btn').forEach(b => b.classList.remove('on')); btn.classList.add('on'); }; });
+  document.getElementById('deTextBoldBtn')?.addEventListener('click', () => { draftTextBold = !draftTextBold; document.getElementById('deTextBoldBtn')?.classList.toggle('on', draftTextBold); });
+  document.getElementById('deTextItalicBtn')?.addEventListener('click', () => { draftTextItalic = !draftTextItalic; document.getElementById('deTextItalicBtn')?.classList.toggle('on', draftTextItalic); });
+  document.getElementById('deVisAllChk')?.addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    document.querySelectorAll('#deVisTfGrid input[data-vistf]').forEach(cb => { cb.disabled = checked; if (checked) cb.checked = true; });
+  });
+
+  document.getElementById('deLineColorBtn').onclick = (e) => {
+    e.stopPropagation();
+    openColorPalette(e.currentTarget, draftEditLineCol, (rgba) => {
+      draftEditLineCol = rgba;
+      e.currentTarget.dataset.rgba = rgba;
+      e.currentTarget.style.background = rgba;
+    });
+  };
+  document.getElementById('deFillColorBtn').onclick = (e) => {
+    e.stopPropagation();
+    openColorPalette(e.currentTarget, draftEditFillCol, (rgba) => {
+      draftEditFillCol = rgba;
+      e.currentTarget.dataset.rgba = rgba;
+      e.currentTarget.style.background = rgba;
+    });
+  };
+  document.getElementById('deTextColorBtn').onclick = (e) => {
+    e.stopPropagation();
+    openColorPalette(e.currentTarget, draftEditTextCol, (rgba) => {
+      draftEditTextCol = rgba;
+      e.currentTarget.dataset.rgba = rgba;
+      e.currentTarget.style.background = rgba;
+    });
+  };
+  document.getElementById('dePosTpColorBtn').onclick = (e) => {
+    e.stopPropagation();
+    openColorPalette(e.currentTarget, draftPosTpCol, (rgba) => {
+      draftPosTpCol = rgba;
+      e.currentTarget.dataset.rgba = rgba;
+      e.currentTarget.style.background = rgba;
+    });
+  };
+  document.getElementById('dePosSlColorBtn').onclick = (e) => {
+    e.stopPropagation();
+    openColorPalette(e.currentTarget, draftPosSlCol, (rgba) => {
+      draftPosSlCol = rgba;
+      e.currentTarget.dataset.rgba = rgba;
+      e.currentTarget.style.background = rgba;
+    });
+  };
+
+  document.querySelectorAll('#drawEditTabs .stab').forEach(tab => { tab.onclick = () => switchDrawingEditTab(tab.dataset.detab); });
+  document.querySelectorAll('.de-w-btn').forEach(btn => { btn.onclick = () => { document.querySelectorAll('.de-w-btn').forEach(b => b.classList.remove('on')); btn.classList.add('on'); }; });
+  document.querySelectorAll('.de-d-btn').forEach(btn => { btn.onclick = () => { document.querySelectorAll('.de-d-btn').forEach(b => b.classList.remove('on')); btn.classList.add('on'); }; });
+
+  const deDotsBtn = document.getElementById('deBottomDotsBtn');
+  if (deDotsBtn) {
+    deDotsBtn.style.zIndex = '205';
+    deDotsBtn.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openTemplatesPopoverNear(e.currentTarget); };
+  }
+
+  function readSwatchColorValue(btnEl, fallbackVal) {
+    if (!btnEl) return fallbackVal;
+    const ds = (btnEl.dataset && btnEl.dataset.rgba || '').trim();
+    if (ds) return ds;
+    const bg = (btnEl.style && btnEl.style.background || '').trim();
+    if (bg) return bg;
+    return fallbackVal;
+  }
+
+  function applyFullDrawingModalNow() {
+    const editModal = document.getElementById('drawingEditModal');
+    if (!editModal) return;
+    const p = activePane();
+    const d = p?.drawings?.find(x => x.id === p.selectedDrawingId);
+    if (d) {
+      const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+      const isPos = d.type === 'long' || d.type === 'short';
+
+      const lineBtn = document.getElementById('deLineColorBtn');
+      const fillBtn = document.getElementById('deFillColorBtn');
+      const textBtn = document.getElementById('deTextColorBtn');
+      const tpBtn = document.getElementById('dePosTpColorBtn');
+      const slBtn = document.getElementById('dePosSlColorBtn');
+
+      const finalLineCol = readSwatchColorValue(lineBtn, draftEditLineCol);
+      const finalFillCol = readSwatchColorValue(fillBtn, draftEditFillCol);
+      const finalTextCol = readSwatchColorValue(textBtn, draftEditTextCol || finalLineCol);
+
+      draftEditLineCol = finalLineCol;
+      draftEditFillCol = finalFillCol;
+      draftEditTextCol = finalTextCol;
+
+      if (isPos) {
+        d.tpColor = readSwatchColorValue(tpBtn, draftPosTpCol);
+        d.slColor = readSwatchColorValue(slBtn, draftPosSlCol);
+        d.accountSize = Number(document.getElementById('dePosAccountInp')?.value) || 1000;
+        d.lotSize = Number(document.getElementById('dePosLotInp')?.value) || 1;
+        d.riskPct = Number(document.getElementById('dePosRiskPctInp')?.value) || 1;
+        const newEntry = parseFloat(document.getElementById('dePosEntryPxInp')?.value);
+        const newTp = parseFloat(document.getElementById('dePosTpPxInp')?.value);
+        const newSl = parseFloat(document.getElementById('dePosSlPxInp')?.value);
+        if (isFinite(newEntry)) d.p1 = newEntry;
+        if (isFinite(newTp)) d.p2 = newTp;
+        if (isFinite(newSl)) d.p3 = newSl;
+        d.compactStats = !!document.getElementById('dePosCompactChk')?.checked;
+        d.alwaysShowStats = !!document.getElementById('dePosAlwaysStatsChk')?.checked;
+        const layerSel = document.getElementById('dePosLayerSelect');
+        if (layerSel) d.layerOrder = layerSel.value === 'front' ? 'front' : 'back';
+        TVStore.setLastPosColors(d.tpColor, d.slColor);
+      } else {
+        d.color = finalLineCol;
+        d.fillColor = finalFillCol;
+        d.textColor = finalTextCol;
+        d.fillEnabled = !!document.getElementById('deFillEnabledChk')?.checked;
+        const cP1 = parseFloat(document.getElementById('deCoordP1Inp')?.value);
+        const cP2 = parseFloat(document.getElementById('deCoordP2Inp')?.value);
+        if (isFinite(cP1)) {
+          d.p1 = cP1;
+          if (d.isPriceAlert) d.alertTriggered = false;
+        }
+        if (isFinite(cP2) && d.p2 != null) d.p2 = cP2;
+        TVStore.setLastToolColor(finalLineCol);
+        TVStore.setLastToolFill(finalFillCol);
+      }
+
+      const wBtn = editModal.querySelector('.de-w-btn.on');
+      if (wBtn) d.width = Number(wBtn.dataset.w) || 2;
+      const dBtn = editModal.querySelector('.de-d-btn.on');
+      if (dBtn) d.dash = dBtn.dataset.d || 'solid';
+      const fsBtn = editModal.querySelector('.de-fs-btn.on');
+      const vaBtn = editModal.querySelector('.de-va-btn.on');
+      const haBtn = editModal.querySelector('.de-ha-btn.on');
+
+      d.extLeft = !!document.getElementById('deExtLeftChk')?.checked;
+      d.extRight = !!document.getElementById('deExtRightChk')?.checked;
+      d.midPoint = !!document.getElementById('deMidPointChk')?.checked;
+      d.priceLabels = !!document.getElementById('dePriceLabelsChk')?.checked;
+      d.text = (document.getElementById('deTextInp')?.value || '').trim();
+      d.fontSize = fsBtn ? Number(fsBtn.dataset.fs) : 12;
+      d.textBold = draftTextBold;
+      d.textItalic = draftTextItalic;
+      d.textVAlign = vaBtn ? vaBtn.dataset.va : 'middle';
+      d.textHAlign = haBtn ? haBtn.dataset.ha : 'center';
+
+      const visAll = !!document.getElementById('deVisAllChk')?.checked;
+      d.visibleAllTfs = visAll;
+      d.visibleTfs = visAll ? null : [...editModal.querySelectorAll('#deVisTfGrid input[data-vistf]:checked')].map(cb => cb.dataset.vistf);
+
+      TVHistory?.saveBefore(p, beforeArr);
+      updateObjectEditBar();
+      p.saveDrawings();
+      p.scheduleOverlayDraw();
+    }
+    closeAllPopovers();
+    editModal.classList.remove('open');
+  }
+
+  const okBtnEl =
+    document.getElementById('applyDrawEditBtn') ||
+    [...document.querySelectorAll('#drawingEditModal button')].find(b =>
+      ['ok', 'apply', 'save'].includes((b.textContent || '').trim().toLowerCase())
+    );
+  if (okBtnEl) {
+    okBtnEl.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      applyFullDrawingModalNow();
+    };
+  }
+
+  function ensureSymbolDrawingsManagerModal() {
+    let modal = document.getElementById('symbolDrawingsManagerModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'symbolDrawingsManagerModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '9985';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:380px;width:92%;max-height:76vh;display:flex;flex-direction:column;padding:16px;border-radius:14px;background:var(--bg-card, var(--panel-bg, #131313));color:var(--text-primary, #FFFFFF);border:1px solid var(--border-color, #262626);box-shadow:0 12px 32px rgba(0,0,0,0.45);">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border-color, #262626);">
+          <strong id="sdmTitle" style="font-size:15px;">Drawings</strong>
+          <button type="button" class="obj-btn" id="sdmCloseBtn" style="padding:4px 9px;">✕</button>
+        </div>
+        <div id="sdmListBody" style="overflow-y:auto;display:flex;flex-direction:column;gap:8px;flex:1;"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeSdm = () => modal.classList.remove('open');
+    document.getElementById('sdmCloseBtn')?.addEventListener('click', closeSdm);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeSdm(); });
+    return modal;
+  }
+
+  function renderSymbolDrawingsManager() {
+    const modal = ensureSymbolDrawingsManagerModal();
+    const p = activePane();
+    const titleEl = document.getElementById('sdmTitle');
+    const bodyEl = document.getElementById('sdmListBody');
+    if (!bodyEl) return;
+
+    if (titleEl) titleEl.textContent = `${p.sym} Drawings (${p.drawings.length})`;
+
+    if (!p.drawings.length) {
+      bodyEl.innerHTML = `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12px;">No drawings applied on ${p.sym}</div>`;
+      return;
+    }
+
+    bodyEl.innerHTML = p.drawings.map((d, idx) => {
+      const catItem = TVStore.drawingCatalog.find(t => t.id === d.type);
+      const toolLabel = d.isPriceAlert ? '🔔 Price Alert' : (catItem ? catItem.name : String(d.type || 'Tool').toUpperCase());
+      const isHidden = Boolean(d.hidden);
+      return `
+        <div class="modal-item" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;background:var(--bg-elevated, rgba(255,255,255,0.04));border:1px solid var(--border-color, #262626);">
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:700;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">#${idx + 1} · ${toolLabel}${isHidden ? ' (Hidden)' : ''}</div>
+            <div style="font-size:10px;color:var(--text-muted);">${p.sym}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+            <button type="button" class="obj-btn" data-sdm-edit="${d.id}" style="padding:3px 8px;font-size:11px;">Edit</button>
+            <button type="button" class="obj-btn" data-sdm-hide="${d.id}" style="padding:3px 8px;font-size:11px;">${isHidden ? 'Show' : 'Hide'}</button>
+            <button type="button" class="obj-btn" data-sdm-del="${d.id}" style="padding:3px 8px;font-size:11px;color:var(--bear);">Delete</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    bodyEl.querySelectorAll('[data-sdm-edit]').forEach(btn => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.sdmEdit;
+        modal.classList.remove('open');
+        p.selectedDrawingId = targetId;
+        const targetD = p.drawings.find(x => x.id === targetId);
+        if (targetD) targetD.hidden = false;
+        updateObjectEditBar();
+        p.scheduleOverlayDraw();
+        openDrawingEditModal(targetD && (targetD.type === 'long' || targetD.type === 'short') ? 'inputs' : 'style');
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-sdm-hide]').forEach(btn => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.sdmHide;
+        const targetD = p.drawings.find(x => x.id === targetId);
+        if (!targetD) return;
+        const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+        targetD.hidden = !targetD.hidden;
+        TVHistory?.saveBefore(p, beforeArr);
+        if (targetD.hidden && p.selectedDrawingId === targetId) p.selectedDrawingId = null;
+        p.saveDrawings();
+        updateObjectEditBar();
+        p.scheduleOverlayDraw();
+        renderSymbolDrawingsManager();
+      };
+    });
+
+    bodyEl.querySelectorAll('[data-sdm-del]').forEach(btn => {
+      btn.onclick = () => {
+        const targetId = btn.dataset.sdmDel;
+        const beforeArr = [...p.drawings];
+        p.drawings = p.drawings.filter(x => x.id !== targetId);
+        TVHistory?.saveBefore(p, beforeArr);
+        if (p.selectedDrawingId === targetId) p.selectedDrawingId = null;
+        p.saveDrawings();
+        updateObjectEditBar();
+        p.scheduleOverlayDraw();
+        renderSymbolDrawingsManager();
+      };
+    });
+  }
+
+  function ensureHubDrawingsAndNotificationsRow() {
+    const hubDrawer = document.getElementById('slidingHubDrawer');
+    if (!hubDrawer) return;
+
+    const gridContainer =
+      hubDrawer.querySelector('.hub-grid, .hub-cards-grid, .hub-actions') ||
+      hubDrawer.querySelector('.tv-menu-scroll') ||
+      hubDrawer;
+
+    let rowWrap = document.getElementById('hubDrawingsNotifRow');
+    if (!rowWrap) {
+      rowWrap = document.createElement('div');
+      rowWrap.id = 'hubDrawingsNotifRow';
+      rowWrap.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;grid-column:1 / -1;margin:4px 0;';
+
+      const drawBtn = document.createElement('button');
+      drawBtn.type = 'button';
+      drawBtn.id = 'hubDrawingsManagerBtn';
+      drawBtn.className = 'hub-card obj-btn';
+      drawBtn.style.cssText = 'padding:10px 8px;font-size:12px;font-weight:700;width:100%;text-align:center;';
+      drawBtn.textContent = 'Drawings';
+
+      const notifBtn = document.createElement('button');
+      notifBtn.type = 'button';
+      notifBtn.id = 'hubNotificationsManagerBtn';
+      notifBtn.className = 'hub-card obj-btn';
+      notifBtn.style.cssText = 'padding:10px 8px;font-size:12px;font-weight:700;width:100%;text-align:center;';
+      notifBtn.textContent = '🔔 Notifications';
+
+      rowWrap.appendChild(drawBtn);
+      rowWrap.appendChild(notifBtn);
+
+      const syncSection = [...gridContainer.children].find(el =>
+        (el.textContent || '').toUpperCase().includes('MULTI-PANE SYNC')
+      );
+      if (syncSection) {
+        gridContainer.insertBefore(rowWrap, syncSection);
+      } else {
+        gridContainer.appendChild(rowWrap);
+      }
+
+      drawBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSlidingHub();
+        renderSymbolDrawingsManager();
+        document.getElementById('symbolDrawingsManagerModal')?.classList.add('open');
+      };
+
+      notifBtn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSlidingHub();
+        renderNotificationsManagerModal();
+      };
+    }
+  }
+
+  ensureHubDrawingsAndNotificationsRow();
+
+  const replayControlBar = document.getElementById('replayControlBar');
+  const replayToggleBtn = document.getElementById('replayToggleBtn');
+  const replayPlayPauseBtn = document.getElementById('replayPlayPauseBtn');
+
+  function updateReplayBarUI() {
+    const p = activePane();
+    replayToggleBtn?.classList.toggle('active', !!p.replayActive);
+    replayControlBar?.classList.toggle('hidden', !p.replayActive);
+    if (p.replaySelecting) {
+      if (toolPlaceStepBadge) toolPlaceStepBadge.textContent = 'Replay';
+      if (toolPlaceText) toolPlaceText.textContent = 'Move blue line & tap candle to start';
+      toolPlaceBanner?.classList.remove('hidden');
+    } else if (TVStore.activeTool === 'cursor') toolPlaceBanner?.classList.add('hidden');
+    if (replayPlayPauseBtn) {
+      replayPlayPauseBtn.innerHTML = p.replayPlaying
+        ? `<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>`
+        : `<svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/></svg>`;
+    }
+  }
+
+  function startReplaySelection() {
+    const p = activePane();
+    if (!p.fullBars.length) { showToast('Chart candles loading...'); return; }
+    closeAllPopovers(); closeSlidingHub(); setActiveTool('cursor');
+    p.selectedDrawingId = null; updateObjectEditBar(); p.enterReplaySelectMode(); updateReplayBarUI();
+  }
+
+  function exitReplayUI() { const p = activePane(); p.exitReplayMode(); updateReplayBarUI(); }
+
+  replayToggleBtn?.addEventListener('click', () => { const p = activePane(); if (p.replayActive) exitReplayUI(); else startReplaySelection(); });
+  document.getElementById('hubReplayBtn')?.addEventListener('click', startReplaySelection);
+  document.getElementById('replayJumpBtn')?.addEventListener('click', () => { activePane().enterReplaySelectMode(); updateReplayBarUI(); });
+  replayPlayPauseBtn?.addEventListener('click', () => activePane().toggleReplayPlay());
+  document.getElementById('replayStepBtn')?.addEventListener('click', () => activePane().stepReplayForward());
+  document.getElementById('replaySpeedBtn')?.addEventListener('click', (e) => { e.currentTarget.textContent = activePane().cycleReplaySpeed(); });
+  document.getElementById('replayExitBtn')?.addEventListener('click', () => { exitReplayUI(); showToast('Bar Replay exited'); });
+
+  const inlineWheelHud = document.getElementById('inlineWheelHud');
+  const inlineWheelTrack = document.getElementById('inlineWheelTrack');
+  const QUICK_TFS = ['60', '180', '300', '900', '1800', '3600', '7200', '14400', '43200', '86400', '604800', '2592000'];
+
+  let activeSpinnerMode = null, spinnerItems = [], spinnerFloatIdx = 0, spinnerVelocity = 0, spinnerRaf = null, spinnerHideTimer = null, lastHapticSlot = -1;
+
+  function getWheelSymbolsList() {
+    return (Array.isArray(TVStore.watchlist) && TVStore.watchlist.length) ? [...TVStore.watchlist] : ['XAUUSD', 'EURUSD', 'BTCUSD'];
+  }
+
+  function updateMiniWheelLabels(previewSym = null, previewTf = null) {
+    const p = activePane(), syms = getWheelSymbolsList(), targetSym = previewSym || p.sym;
+    const sIdx = Math.max(0, syms.indexOf(targetSym));
+    const symPrev = syms[(sIdx - 1 + syms.length) % syms.length] || '', symNext = syms[(sIdx + 1) % syms.length] || '';
+    const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    setT('mwSymPrev', symPrev); setT('mwSymCurr', targetSym); setT('mwSymNext', symNext);
+    const targetTf = String(previewTf || p.tf), tIdx = Math.max(0, QUICK_TFS.indexOf(targetTf));
+    const tfPrev = TVStore.getTfLabel(QUICK_TFS[(tIdx - 1 + QUICK_TFS.length) % QUICK_TFS.length]);
+    const tfCurr = TVStore.getTfLabel(targetTf);
+    const tfNext = TVStore.getTfLabel(QUICK_TFS[(tIdx + 1) % QUICK_TFS.length]);
+    setT('mwTfPrev', tfPrev); setT('mwTfCurr', tfCurr); setT('mwTfNext', tfNext);
+    updateFullscreenWheelLabels(symPrev, targetSym, symNext, tfPrev, tfCurr, tfNext);
+  }
+
+  function renderInlineSpinnerHUD() {
+    if (!spinnerItems.length || !inlineWheelHud || !inlineWheelTrack) return;
+    const count = spinnerItems.length, centerIdx = Math.round(spinnerFloatIdx);
+    const wrappedCenter = ((centerIdx % count) + count) % count, centerItem = spinnerItems[wrappedCenter];
+    if (centerIdx !== lastHapticSlot) {
+      lastHapticSlot = centerIdx;
+      hapticTick(15);
+      if (centerItem) {
+        if (activeSpinnerMode === 'symbol') updateMiniWheelLabels(centerItem.value, null);
+        else if (activeSpinnerMode === 'tf') updateMiniWheelLabels(null, centerItem.value);
+      }
+    }
+    let html = '';
+    for (let offset = -2; offset <= 2; offset++) {
+      const virtualIdx = centerIdx + offset, wrappedIdx = ((virtualIdx % count) + count) % count;
+      const item = spinnerItems[wrappedIdx], delta = virtualIdx - spinnerFloatIdx;
+      const angleDeg = delta * -28, translateY = Math.sin((delta * 28 * Math.PI) / 180) * 66;
+      const scale = Math.max(0.76, 1 - Math.abs(delta) * 0.09), opacity = Math.max(0.18, 1 - Math.abs(delta) * 0.34);
+      html += `<div class="iwh-item ${Math.abs(delta) < 0.45 ? 'center' : ''}" style="transform: translateY(${translateY.toFixed(1)}px) rotateX(${angleDeg.toFixed(1)}deg) scale(${scale.toFixed(2)}); opacity:${opacity.toFixed(2)};">${item.badge ? `<span class="sym-badge-dot" style="background:${item.badgeCol};width:15px;height:15px;font-size:8px;">${item.badge}</span>` : ''}<span>${item.label}</span></div>`;
+    }
+    inlineWheelTrack.innerHTML = html;
+  }
+
+  function commitInlineSpinnerSelection() {
+    const count = spinnerItems.length; if (!count) return;
+    const picked = spinnerItems[((Math.round(spinnerFloatIdx) % count) + count) % count]; if (!picked) return;
+    hapticTick(18);
+    if (activeSpinnerMode === 'symbol' && activePane().sym !== picked.value) switchSymbol(picked.value);
+    else if (activeSpinnerMode === 'tf' && String(activePane().tf) !== String(picked.value)) switchTimeframe(picked.value);
+    if (spinnerHideTimer) clearTimeout(spinnerHideTimer);
+    spinnerHideTimer = setTimeout(() => inlineWheelHud?.classList.remove('open'), 380);
+  }
+
+  function runInlineSpinnerMomentum(isDraggingNow) {
+    if (spinnerRaf) cancelAnimationFrame(spinnerRaf);
+    const step = () => {
+      if (isDraggingNow()) return;
+      if (Math.abs(spinnerVelocity) > 0.015) {
+        spinnerFloatIdx += spinnerVelocity; spinnerVelocity *= 0.91;
+        renderInlineSpinnerHUD(); spinnerRaf = requestAnimationFrame(step);
+      } else {
+        const target = Math.round(spinnerFloatIdx), diff = target - spinnerFloatIdx;
+        if (Math.abs(diff) > 0.01) { spinnerFloatIdx += diff * 0.3; renderInlineSpinnerHUD(); spinnerRaf = requestAnimationFrame(step); }
+        else { spinnerFloatIdx = target; spinnerVelocity = 0; renderInlineSpinnerHUD(); commitInlineSpinnerSelection(); }
+      }
+    };
+    spinnerRaf = requestAnimationFrame(step);
+  }
+
+  function bindDirectTouchSpinner(slotElId, mode, hudLeftPx = 8, hudTopPx = null, hudRightPx = null) {
+    const slotEl = document.getElementById(slotElId);
+    if (!slotEl || !inlineWheelHud) return;
+    let dragging = false, lastY = 0, lastTime = 0, totalDragDist = 0, handledByTouch = false;
+
+    const prepareSpinner = () => {
+      if (spinnerRaf) cancelAnimationFrame(spinnerRaf);
+      if (spinnerHideTimer) clearTimeout(spinnerHideTimer);
+      activeSpinnerMode = mode; spinnerVelocity = 0;
+      if (mode === 'symbol') {
+        spinnerItems = getWheelSymbolsList().map(s => { const m = TVStore.getSymMeta(s); return { value: s, label: s, badge: m.badge, badgeCol: m.badgeCol }; });
+        spinnerFloatIdx = Math.max(0, spinnerItems.findIndex(x => x.value === activePane().sym));
+      } else {
+        spinnerItems = QUICK_TFS.map(sec => ({ value: sec, label: TVStore.getTfLabel(sec) }));
+        spinnerFloatIdx = Math.max(0, spinnerItems.findIndex(x => x.value === String(activePane().tf)));
+      }
+      if (hudTopPx !== null) {
+        inlineWheelHud.style.top = hudTopPx + 'px'; inlineWheelHud.style.bottom = 'auto';
+        inlineWheelHud.style.left = 'auto'; inlineWheelHud.style.right = (hudRightPx != null ? hudRightPx : 12) + 'px';
+      } else {
+        inlineWheelHud.style.top = 'auto'; inlineWheelHud.style.right = 'auto';
+        inlineWheelHud.style.bottom = '54px'; inlineWheelHud.style.left = hudLeftPx + 'px';
+      }
+      lastHapticSlot = Math.round(spinnerFloatIdx);
+      hapticTick(14);
+      renderInlineSpinnerHUD(); inlineWheelHud.classList.add('open');
+    };
+
+    slotEl.addEventListener('touchstart', (e) => {
+      e.stopPropagation(); handledByTouch = true; dragging = true; totalDragDist = 0;
+      lastY = e.touches[0].clientY; lastTime = performance.now(); prepareSpinner();
+    }, { passive: true });
+    slotEl.addEventListener('touchmove', (e) => {
+      e.preventDefault(); e.stopPropagation(); if (!dragging) return;
+      const now = performance.now(), y = e.touches[0].clientY, dy = y - lastY, dt = Math.max(8, now - lastTime);
+      totalDragDist += Math.abs(dy);
+      const deltaItems = -dy / 18;
+      spinnerFloatIdx += deltaItems; spinnerVelocity = (deltaItems / dt) * 16;
+      lastY = y; lastTime = now; renderInlineSpinnerHUD();
+    }, { passive: false });
+    slotEl.addEventListener('touchend', (e) => {
+      e.stopPropagation(); dragging = false;
+      if (totalDragDist < 6) { spinnerVelocity = 0; spinnerFloatIdx = Math.round(spinnerFloatIdx) + 1; renderInlineSpinnerHUD(); commitInlineSpinnerSelection(); }
+      else runInlineSpinnerMomentum(() => dragging);
+      setTimeout(() => { handledByTouch = false; }, 350);
+    });
+    slotEl.addEventListener('click', (e) => {
+      e.stopPropagation(); if (handledByTouch) return;
+      prepareSpinner(); spinnerVelocity = 0; spinnerFloatIdx = Math.round(spinnerFloatIdx) + 1;
+      renderInlineSpinnerHUD(); commitInlineSpinnerSelection();
+    });
+    slotEl.addEventListener('wheel', (e) => {
+      e.preventDefault(); prepareSpinner(); spinnerVelocity = e.deltaY > 0 ? 0.5 : -0.5;
+      runInlineSpinnerMomentum(() => false);
+    }, { passive: false });
+  }
+
+  bindDirectTouchSpinner('cabSymWheelBtn', 'symbol', 8, null, null);
+  bindDirectTouchSpinner('cabTfWheelBtn', 'tf', 82, null, null);
+  bindDirectTouchSpinner('fsSymWheelBtn', 'symbol', null, 54, 96);
+  bindDirectTouchSpinner('fsTfWheelBtn', 'tf', null, 54, 48);
+
+  const slidingHubDrawer = document.getElementById('slidingHubDrawer');
+  const slidingHubBackdrop = document.getElementById('slidingHubBackdrop');
+  const cabMoreBtn = document.getElementById('cabMoreBtn');
+
+  function openSlidingHub() {
+    closeAllPopovers();
+    ensureHubDrawingsAndNotificationsRow();
+    slidingHubBackdrop?.classList.add('open');
+    slidingHubDrawer?.classList.add('open');
+    cabMoreBtn?.classList.add('active');
+  }
+  function closeSlidingHub() {
+    slidingHubBackdrop?.classList.remove('open');
+    slidingHubDrawer?.classList.remove('open');
+    cabMoreBtn?.classList.remove('active');
+  }
+
+  if (cabMoreBtn) cabMoreBtn.onclick = (e) => { e.stopPropagation(); if (slidingHubDrawer?.classList.contains('open')) closeSlidingHub(); else openSlidingHub(); };
+  const closeHubBtn = document.getElementById('closeSlidingHubBtn');
+  if (closeHubBtn) closeHubBtn.onclick = closeSlidingHub;
+  if (slidingHubBackdrop) slidingHubBackdrop.onclick = closeSlidingHub;
+
+  function setGridLayout(gridType) {
+    TVStore.layoutGrid = gridType;
+    const wrap = document.getElementById('panesWrap');
+    if (wrap) {
+      wrap.className = 'panes-wrap grid-' + gridType;
+      wrap.style.display = 'grid';
+      if (gridType === '1x1') {
+        wrap.style.gridTemplateColumns = '1fr';
+        wrap.style.gridTemplateRows = '1fr';
+      } else if (gridType === '1x2') {
+        wrap.style.gridTemplateColumns = '1fr 1fr';
+        wrap.style.gridTemplateRows = '1fr';
+      } else if (gridType === '2x1') {
+        wrap.style.gridTemplateColumns = '1fr';
+        wrap.style.gridTemplateRows = '1fr 1fr';
+      } else if (gridType === '2x2') {
+        wrap.style.gridTemplateColumns = '1fr 1fr';
+        wrap.style.gridTemplateRows = '1fr 1fr';
+      }
+    }
+
+    document.querySelectorAll('#slidingHubDrawer .hub-card[data-grid]').forEach(b => {
+      b.classList.toggle('active', b.dataset.grid === gridType);
+    });
+
+    const visibleCount = gridType === '1x1' ? 1 : (gridType === '2x2' ? 4 : 2);
+    panes.forEach((p, idx) => {
+      const show = idx < visibleCount;
+      p.el.classList.toggle('hidden', !show);
+      p.el.style.display = show ? 'block' : 'none';
+      p.el.style.position = 'relative';
+      p.el.style.width = '100%';
+      p.el.style.height = '100%';
+      p.el.style.minWidth = '0';
+      p.el.style.minHeight = '0';
+      if (show) {
+        p.applyChartThemeAndGrid();
+        if (!p.bars.length) {
+          p.startFeed(true).then(() => {
+            p.resize();
+            p.chart?.timeScale()?.fitContent();
+          });
+        }
+      }
+    });
+
+    if (TVStore.selectedPaneIdx >= visibleCount) selectPane(0, false);
+    persistWorkspaceNow();
+    setTimeout(() => {
+      panes.forEach((p, idx) => {
+        if (idx < visibleCount) {
+          p.resize();
+          p.scheduleOverlayDraw();
+        }
+      });
+    }, 60);
+  }
+
+  document.querySelectorAll('#slidingHubDrawer .hub-card[data-grid]').forEach(btn => {
+    btn.onclick = () => { setGridLayout(btn.dataset.grid); closeSlidingHub(); showToast(`Layout: ${btn.dataset.grid}`); };
+  });
+
+  const hubTemplatesBtn = document.getElementById('hubTemplatesBtn');
+  if (hubTemplatesBtn) hubTemplatesBtn.onclick = () => { closeSlidingHub(); renderSavedLayouts(); document.getElementById('layoutModal')?.classList.add('open'); };
+  const hubCsvBtn = document.getElementById('hubCsvBtn');
+  if (hubCsvBtn) hubCsvBtn.onclick = () => { closeSlidingHub(); exportPaneToCSV(activePane()); showToast('Exported CSV'); };
+  const hubClearDrawingsBtn = document.getElementById('hubClearDrawingsBtn');
+  if (hubClearDrawingsBtn) {
+    hubClearDrawingsBtn.onclick = () => {
+      closeSlidingHub(); const p = activePane();
+      const beforeArr = [...p.drawings];
+      p.drawings = [];
+      TVHistory?.saveBefore(p, beforeArr);
+      p.selectedDrawingId = null;
+      p.saveDrawings(); updateObjectEditBar(); p.scheduleOverlayDraw(); showToast('Drawings cleared');
+    };
+  }
+
+  const syncSymChk = document.getElementById('syncSymbolChk');
+  if (syncSymChk) syncSymChk.onchange = (e) => { TVStore.syncSymbol = e.target.checked; if (TVStore.syncSymbol) switchSymbol(activePane().sym); };
+  const syncTfChk = document.getElementById('syncTfChk');
+  if (syncTfChk) syncTfChk.onchange = (e) => { TVStore.syncTf = e.target.checked; if (TVStore.syncTf) switchTimeframe(activePane().tf); };
+
+  function renderChartTypeSheet() {
+    const grid = document.getElementById('chartTypeGrid'); if (!grid) return;
+    const curStyle = activePane().chartStyle;
+    grid.innerHTML = `<div class="chart-type-grid">` + TVStore.chartTypesCatalog.map(ct => `<button type="button" class="tool-card ${ct.id === curStyle ? 'active' : ''}" data-pick-ctype="${ct.id}">${ct.svg}<span>${ct.name}</span></button>`).join('') + `</div>`;
+    grid.querySelectorAll('[data-pick-ctype]').forEach(btn => {
+      btn.onclick = () => { const p = activePane(); p.chartStyle = btn.dataset.pickCtype; p.applySeriesStyle(); persistWorkspaceNow(); document.getElementById('chartTypeSheet')?.classList.remove('open'); };
+    });
+  }
+
+  const cabChartTypeBtn = document.getElementById('cabChartTypeBtn');
+  if (cabChartTypeBtn) cabChartTypeBtn.onclick = () => { closeAllPopovers(); renderChartTypeSheet(); document.getElementById('chartTypeSheet')?.classList.add('open'); };
+
+  function selectPane(idx, notifyUser = false) {
+    if (idx < 0 || idx >= panes.length) return;
+    TVStore.selectedPaneIdx = idx;
+    panes.forEach((p, i) => p.el.classList.toggle('selected', i === idx));
+    const p = activePane(), meta = TVStore.getSymMeta(p.sym);
+    const dotEl = document.getElementById('topSymDot'), descEl = document.getElementById('topSymDesc');
+    if (dotEl) { dotEl.textContent = meta.badge; dotEl.style.background = meta.badgeCol; }
+    if (descEl) descEl.textContent = `${meta.desc} · ${meta.tvSym.split(':')[0]}`;
+    updateMiniWheelLabels(); updateObjectEditBar(); updateReplayBarUI(); persistWorkspaceNow();
+    if (notifyUser) showToast(`Chart #${idx + 1} (${p.sym})`);
+  }
+
+  function switchSymbol(sym) {
+    const cleanSym = String(sym || '').trim().toUpperCase(); if (!cleanSym) return;
+    const targets = TVStore.syncSymbol ? panes.filter(p => !p.el.classList.contains('hidden')) : [activePane()];
+    targets.forEach(p => { p.sym = cleanSym; p.startFeed(false); });
+    selectPane(TVStore.selectedPaneIdx, false);
+  }
+
+  function switchTimeframe(tfSec) {
+    const tfStr = String(tfSec);
+    const targets = TVStore.syncTf ? panes.filter(p => !p.el.classList.contains('hidden')) : [activePane()];
+    targets.forEach(p => { p.tf = tfStr; p.startFeed(true); });
+    updateMiniWheelLabels(); persistWorkspaceNow();
+  }
+
+  const topSymBtn = document.getElementById('topSymTitleBtn');
+  if (topSymBtn) topSymBtn.onclick = () => openSymbolModal('switch');
+
+  const quickTradeFloat = document.getElementById('quickTradeFloat');
+  const toggleQtBtn = document.getElementById('toggleQuickTradeBtn');
+  if (toggleQtBtn && quickTradeFloat) toggleQtBtn.onclick = (e) => { const shown = quickTradeFloat.classList.toggle('show'); e.currentTarget.classList.toggle('active', shown); };
+  const closeQtBtn = document.getElementById('closeQuickTradeBtn');
+  if (closeQtBtn && quickTradeFloat) closeQtBtn.onclick = () => { quickTradeFloat.classList.remove('show'); document.getElementById('toggleQuickTradeBtn')?.classList.remove('active'); };
+
+  async function placeQuickMT5Order(side) {
+    const p = activePane();
+    const px = p.lastBid != null ? p.lastBid : (TVStore.quotes[p.sym]?.last || 0);
+    const lot = Math.max(0.01, Number(document.getElementById('qtFloatLotInp')?.value) || 0.01);
+    try { await MT5Engine.placeOrder(p.sym, side, 'MARKET', lot, px, null, null); renderTradingView(); updateMT5StatusBadges(); showToast(`MT5 ${side} ${lot} ${p.sym}`); }
+    catch (err) { showToast(err.message); switchBottomNav('trading'); }
+  }
+  const qtBuyBtn = document.getElementById('qtFloatBuyBtn');
+  if (qtBuyBtn) qtBuyBtn.onclick = () => placeQuickMT5Order('BUY');
+  const qtSellBtn = document.getElementById('qtFloatSellBtn');
+  if (qtSellBtn) qtSellBtn.onclick = () => placeQuickMT5Order('SELL');
+
+  const cabIndBtn = document.getElementById('cabIndicatorsBtn');
+  if (cabIndBtn) cabIndBtn.onclick = () => openIndicatorsModal();
+
+  function switchBottomNav(viewName, skipSave = false) {
+    if (viewName === 'about') ensureAboutPageView();
+    if (viewName === 'settings') ensureCandleColorSettingsUI();
+    if (viewName === 'menu') ensureTwelveDataApiKeyMenuUI();
+    document.querySelectorAll('.bnav-btn').forEach(b => {
+      const isMenuTab = b.dataset.nav === 'menu' && (viewName === 'menu' || viewName === 'settings' || viewName === 'theme-picker' || viewName === 'about');
+      b.classList.toggle('active', b.dataset.nav === viewName || isMenuTab);
+    });
+    document.querySelectorAll('.main-view').forEach(v => v.classList.toggle('active', v.id === 'view-' + viewName));
+    toggleExternalNavBarForAbout(viewName === 'about');
+    if (!skipSave) persistWorkspaceNow(viewName);
+    if (viewName === 'chart') {
+      setTimeout(() => {
+        clampMovableWidgetsInBounds();
+        panes.forEach(p => { if (!p.el.classList.contains('hidden')) { p.resize(); if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent()); } });
+      }, 40);
+    } else if (viewName === 'watchlist') { DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist()); renderWatchlist(); }
+    else if (viewName === 'trading') renderTradingView();
+    else if (viewName === 'menu' || viewName === 'settings' || viewName === 'theme-picker' || viewName === 'about') updateSyncStatusUI('BASIC');
+  }
+
+  document.querySelectorAll('.bnav-btn').forEach(btn => { btn.onclick = () => switchBottomNav(btn.dataset.nav); });
+
+  function ensureWatchlistManagerUI() {
+    const wlView = document.getElementById('view-watchlist');
+    if (!wlView) return;
+
+    let bar = document.getElementById('multiWatchlistSwitcherBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'multiWatchlistSwitcherBar';
+      const listContainer = document.getElementById('watchlistContainer');
+      if (listContainer && listContainer.parentNode) {
+        listContainer.parentNode.insertBefore(bar, listContainer);
+      } else {
+        wlView.prepend(bar);
+      }
+    }
+
+    bar.style.cssText = 'display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border-color, #262626);position:relative;z-index:2;background:inherit;';
+
+    const activeObj = getActiveWatchlistObj();
+    bar.innerHTML = `
+      <div style="display:flex;align-items:center;gap:6px;overflow-x:auto;padding-bottom:2px;">
+        ${wlState.lists.map(item => {
+          const isCur = item.id === activeObj.id;
+          return `<button type="button" class="obj-btn ${isCur ? 'on' : ''}" data-pick-wl="${item.id}" style="white-space:nowrap;padding:5px 10px;">${item.name}</button>`;
+        }).join('')}
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button type="button" class="obj-btn" id="wlOpenCreateModalBtn" style="padding:5px 10px;">+ New Watchlist</button>
+        <button type="button" class="obj-btn" id="wlRenameCurrentBtn" style="padding:5px 10px;">Rename</button>
+        <button type="button" class="obj-btn" id="wlRemoveCurrentBtn" style="padding:5px 10px;color:var(--bear);">Remove</button>
+      </div>
+    `;
+
+    const wlCont = document.getElementById('watchlistContainer');
+    if (wlCont) {
+      wlCont.style.position = 'relative';
+      wlCont.style.zIndex = '1';
+      wlCont.style.marginTop = '4px';
+    }
+
+    bar.querySelectorAll('[data-pick-wl]').forEach(btn => {
+      btn.onclick = () => {
+        wlState.activeId = btn.dataset.pickWl;
+        syncActiveWatchlistToStore();
+        renderWatchlist();
+        updateMiniWheelLabels();
+        updateMT5StatusBadges();
+        showToast(`Switched to "${getActiveWatchlistObj().name}"`);
+      };
+    });
+
+    document.getElementById('wlOpenCreateModalBtn')?.addEventListener('click', () => openWatchlistEditorModal('create'));
+    document.getElementById('wlRenameCurrentBtn')?.addEventListener('click', () => openWatchlistEditorModal('rename'));
+    document.getElementById('wlRemoveCurrentBtn')?.addEventListener('click', () => {
+      if (wlState.lists.length <= 1) {
+        showToast('At least one watchlist must stay');
+        return;
+      }
+      const target = getActiveWatchlistObj();
+      wlState.lists = wlState.lists.filter(l => l.id !== target.id);
+      wlState.activeId = wlState.lists[0].id;
+      syncActiveWatchlistToStore();
+      renderWatchlist();
+      updateMiniWheelLabels();
+      updateMT5StatusBadges();
+      showToast(`Removed "${target.name}"`);
+    });
+  }
+
+  let wlEditorMode = 'create';
+
+  function ensureWatchlistEditorModal() {
+    let modal = document.getElementById('multiWatchlistModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'multiWatchlistModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '9985';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:340px;width:92%;padding:16px;border-radius:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+          <strong id="mwlModalTitle" style="font-size:15px;">New Watchlist</strong>
+          <button type="button" class="obj-btn" id="mwlCloseBtn">✕</button>
+        </div>
+        <input type="text" id="mwlNameInput" class="mt5-input-full" placeholder="Enter watchlist name" style="width:100%;margin-bottom:12px;" />
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="obj-btn" id="mwlCancelBtn">Cancel</button>
+          <button type="button" class="auth-primary-btn" id="mwlConfirmBtn" style="padding:7px 14px;width:auto;">Save</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => modal.classList.remove('open');
+    document.getElementById('mwlCloseBtn')?.addEventListener('click', closeModal);
+    document.getElementById('mwlCancelBtn')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    document.getElementById('mwlConfirmBtn')?.addEventListener('click', () => {
+      const inp = document.getElementById('mwlNameInput');
+      const cleanName = (inp?.value || '').trim();
+      if (!cleanName) {
+        showToast('Enter a watchlist name');
+        return;
+      }
+
+      if (wlEditorMode === 'create') {
+        const newId = 'wl_' + Date.now();
+        wlState.lists.push({
+          id: newId,
+          name: cleanName,
+          symbols: ['XAUUSD', 'EURUSD', 'BTCUSD']
+        });
+        wlState.activeId = newId;
+        syncActiveWatchlistToStore();
+        renderWatchlist();
+        updateMiniWheelLabels();
+        updateMT5StatusBadges();
+        closeModal();
+        showToast(`Created "${cleanName}"`);
+      } else if (wlEditorMode === 'rename') {
+        const cur = getActiveWatchlistObj();
+        cur.name = cleanName;
+        syncActiveWatchlistToStore();
+        renderWatchlist();
+        closeModal();
+        showToast(`Renamed to "${cleanName}"`);
+      }
+    });
+
+    return modal;
+  }
+
+  function openWatchlistEditorModal(mode = 'create') {
+    wlEditorMode = mode;
+    const modal = ensureWatchlistEditorModal();
+    const titleEl = document.getElementById('mwlModalTitle');
+    const inp = document.getElementById('mwlNameInput');
+    if (mode === 'create') {
+      if (titleEl) titleEl.textContent = 'New Watchlist';
+      if (inp) inp.value = '';
+    } else {
+      const cur = getActiveWatchlistObj();
+      if (titleEl) titleEl.textContent = 'Rename Watchlist';
+      if (inp) inp.value = cur.name || '';
+    }
+    modal.classList.add('open');
+    setTimeout(() => inp?.focus(), 40);
+  }
+
+  function renderWatchlist() {
+    ensureWatchlistManagerUI();
+    const container = document.getElementById('watchlistContainer'); if (!container) return;
+    const activeObj = getActiveWatchlistObj();
+    TVStore.watchlist = [...activeObj.symbols];
+
+    const hEl = document.querySelector('.tv-wl-heading');
+    if (hEl) hEl.textContent = activeObj.name;
+
+    const curSym = activePane().sym;
+    const rowsHtml = TVStore.watchlist.map(s => {
+      const m = TVStore.getSymMeta(s), q = TVStore.quotes[m.sym];
+      const lastPx = q?.last ? q.last.toFixed(m.prec) : '--';
+      const chg = q ? (q.last - q.open) : 0, pct = (q && q.open) ? ((chg / q.open) * 100) : 0;
+      const isPos = chg >= 0, col = isPos ? 'var(--bull)' : 'var(--bear)';
+      return `
+        <div class="tv-swipe-row-wrap" data-wrap-sym="${m.sym}">
+          <div class="tv-swipe-del-bg" data-swipe-del="${m.sym}" title="Delete Symbol">🗑</div>
+          <div class="tv-wl-item ${m.sym === curSym ? 'active' : ''}" data-wl-sym="${m.sym}">
+            <div class="tv-wl-left">
+              <span class="tv-wl-circle" style="background:${m.badgeCol};">${m.badge}</span>
+              <div style="min-width:0;"><div class="tv-wl-sym">${m.sym} <span style="color:var(--text-muted);font-size:11px;">●</span></div><div class="tv-wl-sub">${m.desc}</div></div>
+            </div>
+            <div class="tv-wl-right num">
+              <div class="tv-wl-px">${lastPx}</div>
+              <div class="tv-wl-chg" style="color:${col};">${q ? `${isPos ? '+' : ''}${chg.toFixed(m.prec)} ${isPos ? '+' : ''}${pct.toFixed(2)}%` : '--'}</div>
+            </div>
+          </div>
+        </div>`;
+    }).join('');
+    container.innerHTML = rowsHtml + `<div class="tv-wl-add-center-wrap"><button type="button" class="tv-wl-add-center-btn" id="wlAddCenterBtn">+ Add Symbol</button></div>`;
+    document.getElementById('wlAddCenterBtn')?.addEventListener('click', () => openSymbolModal('watchlist'));
+    container.querySelectorAll('.tv-wl-item').forEach(item => {
+      const sym = item.dataset.wlSym;
+      let startX = 0, currentX = 0, isSwiping = false, didSwipe = false;
+      item.addEventListener('touchstart', (e) => { if (!e.touches[0]) return; startX = e.touches[0].clientX; currentX = startX; isSwiping = true; didSwipe = false; }, { passive: true });
+      item.addEventListener('touchmove', (e) => { if (!isSwiping || !e.touches[0]) return; currentX = e.touches[0].clientX; const dx = currentX - startX; if (Math.abs(dx) > 10) didSwipe = true; if (dx < -28) item.classList.add('swiped'); else if (dx > 20) item.classList.remove('swiped'); }, { passive: true });
+      item.addEventListener('touchend', () => { isSwiping = false; });
+      item.onclick = () => { if (didSwipe) { didSwipe = false; return; } if (item.classList.contains('swiped')) { item.classList.remove('swiped'); return; } switchSymbol(sym); switchBottomNav('chart'); };
+    });
+    container.querySelectorAll('[data-swipe-del]').forEach(delBtn => {
+      delBtn.onclick = (e) => {
+        e.stopPropagation();
+        const targetSym = delBtn.dataset.swipeDel;
+        const curWl = getActiveWatchlistObj();
+        curWl.symbols = curWl.symbols.filter(x => x !== targetSym);
+        syncActiveWatchlistToStore();
+        renderWatchlist(); updateMiniWheelLabels(); updateMT5StatusBadges(); showToast(`${targetSym} removed`);
+      };
+    });
+  }
+
+  const wlAddListBtn = document.getElementById('wlAddListBtn');
+  if (wlAddListBtn) {
+    wlAddListBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openWatchlistEditorModal('create');
+    };
+  }
+  const wlOpenSearchBtn = document.getElementById('wlOpenSearchBtn');
+  if (wlOpenSearchBtn) wlOpenSearchBtn.onclick = () => openSymbolModal('watchlist');
+  const wlDrawerBtn = document.getElementById('wlDrawerBtn');
+  if (wlDrawerBtn) wlDrawerBtn.onclick = () => openSymbolModal('watchlist');
+
+  function openSymbolModal(mode = 'switch') {
+    symbolModalMode = mode; activeSymCat = 'ALL';
+    document.querySelectorAll('#symCatPills .sym-cat-pill').forEach(p => p.classList.toggle('active', p.dataset.symcat === 'ALL'));
+    const inp = document.getElementById('symSearchInput'); if (inp) inp.value = '';
+    renderSymbolModalList(''); document.getElementById('symbolModal')?.classList.add('open');
+    setTimeout(() => inp?.focus(), 50);
+  }
+
+  function addSymbolToWatchlistOnly(rawSym) {
+    const meta = TVStore.addCustomSymbol(rawSym, '', activeSymCat === 'ALL' ? 'Forex' : activeSymCat); if (!meta) return;
+    const curWl = getActiveWatchlistObj();
+    if (!curWl.symbols.includes(meta.sym)) curWl.symbols.push(meta.sym);
+    syncActiveWatchlistToStore();
+    renderWatchlist(); updateMiniWheelLabels(); updateMT5StatusBadges();
+    renderSymbolModalList(document.getElementById('symSearchInput')?.value || ''); showToast(`${meta.sym} added`);
+  }
+
+  function openSymbolOnChartFromModal(rawSym) {
+    const meta = TVStore.addCustomSymbol(rawSym, '', activeSymCat === 'ALL' ? 'Forex' : activeSymCat); if (!meta) return;
+    const curWl = getActiveWatchlistObj();
+    if (!curWl.symbols.includes(meta.sym)) curWl.symbols.push(meta.sym);
+    syncActiveWatchlistToStore();
+    document.getElementById('symbolModal')?.classList.remove('open');
+    renderWatchlist(); updateMiniWheelLabels(); updateMT5StatusBadges();
+    switchSymbol(meta.sym); switchBottomNav('chart');
+  }
+
+  function renderSymbolModalList(query) {
+    const q = query.trim().toUpperCase(), list = document.getElementById('symModalList'); if (!list) return;
+    const filtered = TVStore.getAllSymbols().filter(s => (activeSymCat === 'ALL' || s.cat.toUpperCase() === activeSymCat.toUpperCase()) && (!q || s.sym.includes(q) || s.tvSym.includes(q) || s.desc.toUpperCase().includes(q) || s.cat.toUpperCase().includes(q)));
+    let html = '';
+    if (q.length >= 2) {
+      html += `<div class="tv-sym-row" style="background:rgba(41,98,255,0.12);"><div class="tv-sym-row-left" id="addCustomOpenRow"><span class="tv-wl-circle" style="background:var(--tv-blue);">+</span><div><div class="tv-wl-sym" style="color:var(--tv-blue);font-weight:700;">${q}</div><div class="tv-wl-sub">Add &amp; open on Chart</div></div></div><button type="button" class="tv-sym-add-icon" id="addCustomPlusBtn">+</button></div>`;
+    }
+    html += filtered.map(s => {
+      const isAdded = TVStore.watchlist.includes(s.sym), exch = s.tvSym.includes(':') ? s.tvSym.split(':')[0] : 'OANDA';
+      return `<div class="tv-sym-row"><div class="tv-sym-row-left" data-open-sym="${s.sym}"><span class="tv-wl-circle" style="background:${s.badgeCol};">${s.badge}</span><div style="min-width:0;"><div class="tv-wl-sym">${s.sym}</div><div class="tv-wl-sub">${s.desc}</div></div></div><div class="tv-sym-row-right"><div><div class="tv-sym-exch">${exch}</div><div class="tv-sym-type">${s.cat.toLowerCase()}</div></div><button type="button" class="tv-sym-add-icon" data-toggle-sym="${s.sym}">${isAdded ? '✓' : '+'}</button></div></div>`;
+    }).join('');
+    list.innerHTML = html;
+    document.getElementById('addCustomOpenRow')?.addEventListener('click', () => openSymbolOnChartFromModal(q));
+    document.getElementById('addCustomPlusBtn')?.addEventListener('click', () => addSymbolToWatchlistOnly(q));
+    list.querySelectorAll('[data-open-sym]').forEach(row => { row.onclick = () => openSymbolOnChartFromModal(row.dataset.openSym); });
+    list.querySelectorAll('[data-toggle-sym]').forEach(btn => { btn.onclick = (e) => { e.stopPropagation(); addSymbolToWatchlistOnly(btn.dataset.toggleSym); }; });
+  }
+
+  document.querySelectorAll('#symCatPills .sym-cat-pill').forEach(pill => {
+    pill.onclick = () => { activeSymCat = pill.dataset.symcat; document.querySelectorAll('#symCatPills .sym-cat-pill').forEach(p => p.classList.toggle('active', p === pill)); renderSymbolModalList(document.getElementById('symSearchInput')?.value || ''); };
+  });
+
+  const symSearchInput = document.getElementById('symSearchInput');
+  if (symSearchInput) {
+    symSearchInput.oninput = (e) => renderSymbolModalList(e.target.value);
+    symSearchInput.onkeydown = (e) => { if (e.key === 'Enter' && e.target.value.trim()) { e.preventDefault(); openSymbolOnChartFromModal(e.target.value.trim()); } };
+  }
+
+  function openIndicatorsModal() {
+    activeIndCat = 'ALL';
+    document.querySelectorAll('#indCatPills .sym-cat-pill').forEach(p => p.classList.toggle('active', p.dataset.indcat === 'ALL'));
+    const inp = document.getElementById('indSearchInput'); if (inp) inp.value = '';
+    renderIndicatorsModalList(''); document.getElementById('indModal')?.classList.add('open'); setTimeout(() => inp?.focus(), 50);
+  }
+
+  function applyStudiesToVisiblePanes() { panes.forEach(p => { if (!p.el.classList.contains('hidden')) p.syncIndicators(); }); }
+
+  function renderIndicatorsModalList(query = '') {
+    const q = query.trim().toLowerCase(), strip = document.getElementById('indActiveStrip'), list = document.getElementById('indModalList'); if (!list) return;
+    const activeItems = TVStore.indicatorCatalog.filter(item => TVStore.indicators[item.key]?.enabled);
+    if (strip) {
+      strip.innerHTML = activeItems.map(item => `<button type="button" class="ind-chip-tag" data-rm-ind="${item.key}"><span>${item.name.split(' (')[0]}</span><span>✕</span></button>`).join('');
+      strip.querySelectorAll('[data-rm-ind]').forEach(btn => {
+        btn.onclick = (e) => { e.stopPropagation(); TVStore.indicators[btn.dataset.rmInd].enabled = false; TVStore.saveIndicators(); renderIndicatorsModalList(document.getElementById('indSearchInput')?.value || ''); applyStudiesToVisiblePanes(); };
+      });
+    }
+    const filtered = TVStore.indicatorCatalog.filter(item => (activeIndCat === 'ALL' || item.cat.toLowerCase() === activeIndCat.toLowerCase()) && (!q || item.name.toLowerCase().includes(q) || item.desc.toLowerCase().includes(q) || item.cat.toLowerCase().includes(q)));
+    list.innerHTML = filtered.map(item => {
+      const enabled = !!TVStore.indicators[item.key]?.enabled;
+      return `<div class="tv-ind-row ${enabled ? 'active-study' : ''}" data-toggle-ind-row="${item.key}"><div style="min-width:0;"><div class="tv-ind-name">${item.name}</div><div class="tv-ind-meta">${item.desc}</div></div><span class="tv-ind-badge">${enabled ? 'Active ✓' : '+ Add'}</span></div>`;
+    }).join('');
+    list.querySelectorAll('[data-toggle-ind-row]').forEach(row => {
+      row.onclick = () => { const key = row.dataset.toggleIndRow; TVStore.indicators[key].enabled = !TVStore.indicators[key].enabled; TVStore.saveIndicators(); renderIndicatorsModalList(document.getElementById('indSearchInput')?.value || ''); applyStudiesToVisiblePanes(); };
+    });
+  }
+
+  document.querySelectorAll('#indCatPills .sym-cat-pill').forEach(pill => {
+    pill.onclick = () => { activeIndCat = pill.dataset.indcat; document.querySelectorAll('#indCatPills .sym-cat-pill').forEach(p => p.classList.toggle('active', p === pill)); renderIndicatorsModalList(document.getElementById('indSearchInput')?.value || ''); };
+  });
+  const clearIndBtn = document.getElementById('clearAllIndBtn');
+  if (clearIndBtn) clearIndBtn.onclick = () => { Object.keys(TVStore.indicators).forEach(k => { TVStore.indicators[k].enabled = false; }); TVStore.saveIndicators(); renderIndicatorsModalList(document.getElementById('indSearchInput')?.value || ''); applyStudiesToVisiblePanes(); showToast('All indicators cleared'); };
+  const indSearchInput = document.getElementById('indSearchInput');
+  if (indSearchInput) indSearchInput.oninput = (e) => renderIndicatorsModalList(e.target.value);
+
+  function persistMT5FormInputs() {
+    const setV = (id, k) => { const el = document.getElementById(id); if (el) TVStore.mt5[k] = el.value; };
+    setV('mt5ServerInp', 'server'); setV('mt5LoginInp', 'login'); setV('mt5PassInp', 'password');
+    setV('mt5TokenInp', 'metaApiToken'); setV('mt5AccIdInp', 'metaApiAccountId'); setV('mt5BridgeInp', 'bridgeUrl');
+    TVStore.saveMT5();
+  }
+
+  function renderTradingView() {
+    const body = document.getElementById('tradingViewBody'); if (!body) return;
+    updateMT5StatusBadges();
+    const p = activePane(), meta = TVStore.getSymMeta(p.sym);
+    const curMarketPx = p.lastBid != null ? p.lastBid : (TVStore.quotes[p.sym]?.last || 0), mt5 = TVStore.mt5;
+
+    if (!mt5.connected) {
+      const isMetaApi = (mt5.mode || 'metaapi') === 'metaapi';
+      body.innerHTML = `
+        <div class="mt5-connect-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;"><strong style="font-size:15px;">MetaTrader 5 Account</strong><span style="font-size:11px;color:var(--text-muted);">All MT5 Servers</span></div>
+          <div class="mt5-mode-tabs">
+            <button type="button" class="mt5-mode-tab ${isMetaApi ? 'active' : ''}" data-mt5-mode="metaapi">MetaApi Cloud</button>
+            <button type="button" class="mt5-mode-tab ${!isMetaApi ? 'active' : ''}" data-mt5-mode="bridge">MT5 Bridge</button>
+          </div>
+          <div>
+            <div class="sec-cap" style="margin-bottom:4px;">SERVER</div>
+            <input type="text" id="mt5ServerInp" class="mt5-input-full" value="${mt5.server || ''}" placeholder="e.g. Exness-MT5Real9, ICMarketsSC-MT5-2" />
+            <div class="mt5-server-chips" style="margin-top:6px;">${TVStore.mt5ServersList.map(s => `<button type="button" class="mt5-chip" data-srv-pick="${s}">${s}</button>`).join('')}</div>
+          </div>
+          <div class="mt5-two-col">
+            <div><div class="sec-cap" style="margin-bottom:4px;">LOGIN</div><input type="text" inputmode="numeric" id="mt5LoginInp" class="mt5-input-full num" value="${mt5.login || ''}" placeholder="Account ID" /></div>
+            <div><div class="sec-cap" style="margin-bottom:4px;">PASSWORD</div><input type="password" id="mt5PassInp" class="mt5-input-full" value="${mt5.password || ''}" placeholder="Password" /></div>
+          </div>
+          ${isMetaApi ? `
+            <div><div class="sec-cap" style="margin-bottom:4px;">METAAPI TOKEN</div><input type="password" id="mt5TokenInp" class="mt5-input-full" value="${mt5.metaApiToken || ''}" placeholder="Paste MetaApi Auth Token" /></div>
+            <div><div class="sec-cap" style="margin-bottom:4px;">METAAPI ACCOUNT ID (OPTIONAL)</div><input type="text" id="mt5AccIdInp" class="mt5-input-full" value="${mt5.metaApiAccountId || ''}" placeholder="Auto-linked on connect" /></div>
+          ` : `
+            <div><div class="sec-cap" style="margin-bottom:4px;">BRIDGE URL</div><input type="url" id="mt5BridgeInp" class="mt5-input-full" value="${mt5.bridgeUrl || ''}" placeholder="http://192.168.1.10:8000" /></div>
+          `}
+          <div class="auth-error hidden" id="mt5ConnectErr"></div>
+          <button type="button" class="auth-primary-btn" id="connectMt5Btn">Connect</button>
+        </div>`;
+
+      body.querySelectorAll('.mt5-input-full').forEach(inp => inp.addEventListener('input', persistMT5FormInputs));
+      body.querySelectorAll('[data-mt5-mode]').forEach(tab => { tab.onclick = () => { persistMT5FormInputs(); TVStore.mt5.mode = tab.dataset.mt5Mode; TVStore.saveMT5(); renderTradingView(); }; });
+      body.querySelectorAll('[data-srv-pick]').forEach(chip => { chip.onclick = () => { const srvInp = document.getElementById('mt5ServerInp'); if (srvInp) { srvInp.value = chip.dataset.srvPick; persistMT5FormInputs(); } }; });
+
+      const connectBtn = document.getElementById('connectMt5Btn');
+      if (connectBtn) {
+        connectBtn.onclick = async () => {
+          persistMT5FormInputs();
+          const errEl = document.getElementById('mt5ConnectErr'); errEl?.classList.add('hidden');
+          connectBtn.disabled = true; connectBtn.textContent = 'Connecting...';
+          try {
+            await MT5Engine.connectAccount({
+              mode: TVStore.mt5.mode, server: document.getElementById('mt5ServerInp')?.value,
+              login: document.getElementById('mt5LoginInp')?.value, password: document.getElementById('mt5PassInp')?.value,
+              metaApiToken: document.getElementById('mt5TokenInp')?.value, metaApiAccountId: document.getElementById('mt5AccIdInp')?.value,
+              bridgeUrl: document.getElementById('mt5BridgeInp')?.value
+            });
+            updateMT5StatusBadges(); renderTradingView(); showToast(`Connected #${TVStore.mt5.login}`);
+          } catch (err) {
+            if (errEl) { errEl.textContent = err.message; errEl.classList.remove('hidden'); }
+            connectBtn.disabled = false; connectBtn.textContent = 'Connect';
+          }
+        };
+      }
+      return;
+    }
+
+    let floatingPnL = 0;
+    const openRows = (mt5.positions || []).map(pos => {
+      const px = TVStore.quotes[pos.sym]?.last || pos.entry, posPrec = TVStore.getSymMeta(pos.sym).prec;
+      const pnl = typeof pos.profit === 'number' && pos.profit !== 0 ? pos.profit : ((pos.side === 'BUY' ? (px - pos.entry) : (pos.entry - px)) * pos.lot * TVStore.getSymMeta(pos.sym).contractSize);
+      floatingPnL += pnl;
+      return `<tr><td><strong>${pos.sym}</strong></td><td style="color:${pos.side === 'BUY' ? 'var(--bull)' : 'var(--bear)'};font-weight:700;">${pos.side}</td><td class="num">${pos.lot}</td><td class="num">${pos.entry.toFixed(posPrec)}</td><td class="num" style="color:${pnl >= 0 ? 'var(--bull)' : 'var(--bear)'};font-weight:700;">${pnl >= 0 ? '+' : ''}$${pnl.toFixed(2)}</td><td><button type="button" class="obj-btn" data-close-ord="${pos.id}">Close</button></td></tr>`;
+    }).join('');
+
+    const bal = Number(mt5.account.balance || 0), eq = bal + floatingPnL, pxLabel = curMarketPx > 0 ? curMarketPx.toFixed(meta.prec) : '--';
+    body.innerHTML = `
+      <div class="mt5-connect-box" style="flex-direction:row;align-items:center;justify-content:space-between;">
+        <div><div style="font-weight:700;font-size:13px;">${mt5.server} · #${mt5.login}</div><div style="font-size:10px;color:var(--bull);">● Connected</div></div>
+        <div style="display:flex;gap:5px;"><button type="button" class="obj-btn" id="refreshMt5Btn">↻ Sync</button><button type="button" class="obj-btn" id="disconnectMt5Btn" style="color:var(--bear);border-color:var(--bear);">Disconnect</button></div>
+      </div>
+      <div class="stat-grid num">
+        <div class="stat-card"><div class="lbl">Balance</div><div class="val">$${bal.toFixed(2)}</div></div>
+        <div class="stat-card"><div class="lbl">Equity</div><div class="val">$${eq.toFixed(2)}</div></div>
+        <div class="stat-card"><div class="lbl">Floating PnL</div><div class="val" style="color:${floatingPnL >= 0 ? 'var(--bull)' : 'var(--bear)'};">${floatingPnL >= 0 ? '+' : ''}$${floatingPnL.toFixed(2)}</div></div>
+        <div class="stat-card"><div class="lbl">Positions</div><div class="val">${mt5.positions.length}</div></div>
+      </div>
+      <div class="order-ticket">
+        <input type="number" id="ordLotInp" class="ticket-inp num" value="0.01" step="0.01" min="0.01" placeholder="Lots" />
+        <input type="number" id="ordSlInp" class="ticket-inp num" step="any" placeholder="SL" />
+        <input type="number" id="ordTpInp" class="ticket-inp num" step="any" placeholder="TP" />
+        <button type="button" class="btn-buy" id="execBuyBtn">BUY ${pxLabel}</button>
+        <button type="button" class="btn-sell" id="execSellBtn">SELL ${pxLabel}</button>
+      </div>
+      <div class="settings-card"><div class="sc-title">Open Positions (${mt5.positions.length})</div>${mt5.positions.length ? `<table class="tv-table"><thead><tr><th>Symbol</th><th>Side</th><th>Lots</th><th>Entry</th><th>PnL</th><th>Close</th></tr></thead><tbody>${openRows}</tbody></table>` : `<div style="color:var(--text-muted);font-size:11px;padding:6px 0;">No open positions.</div>`}</div>`;
+
+    const submit = async (side) => {
+      const lot = Number(document.getElementById('ordLotInp')?.value) || 0.01;
+      const sl = Number(document.getElementById('ordSlInp')?.value) || null;
+      const tp = Number(document.getElementById('ordTpInp')?.value) || null;
+      try { await MT5Engine.placeOrder(p.sym, side, 'MARKET', lot, curMarketPx, sl, tp); renderTradingView(); updateMT5StatusBadges(); showToast(`MT5 ${side} ${lot} ${p.sym}`); }
+      catch (err) { showToast(err.message); }
+    };
+
+    const execBuyBtn = document.getElementById('execBuyBtn');
+    if (execBuyBtn) execBuyBtn.onclick = () => submit('BUY');
+    const execSellBtn = document.getElementById('execSellBtn');
+    if (execSellBtn) execSellBtn.onclick = () => submit('SELL');
+    const refreshMt5Btn = document.getElementById('refreshMt5Btn');
+    if (refreshMt5Btn) refreshMt5Btn.onclick = async () => { await MT5Engine.refreshAccountData(); renderTradingView(); showToast('Synced'); };
+    const disconnectMt5Btn = document.getElementById('disconnectMt5Btn');
+    if (disconnectMt5Btn) disconnectMt5Btn.onclick = () => { MT5Engine.disconnectAccount(); updateMT5StatusBadges(); renderTradingView(); showToast('Disconnected'); };
+    body.querySelectorAll('[data-close-ord]').forEach(btn => {
+      btn.onclick = async () => { await MT5Engine.closeOrder(btn.dataset.closeOrd); renderTradingView(); updateMT5StatusBadges(); showToast('Position closed'); };
+    });
+  }
+
+  function renderSavedLayouts() {
+    const box = document.getElementById('savedLayoutsList'); if (!box) return;
+    const names = Object.keys(TVStore.templates);
+    if (!names.length) { box.innerHTML = `<div style="padding:12px;color:var(--text-muted);text-align:center;">No saved layouts yet.</div>`; return; }
+    box.innerHTML = names.map(name => `<div class="modal-item"><span style="font-weight:600;">${name}</span><div style="display:flex;gap:4px;"><button type="button" class="obj-btn on" data-load-tpl="${name}">Load</button><button type="button" class="obj-btn" data-del-tpl="${name}" style="color:var(--bear);">✕</button></div></div>`).join('');
+    box.querySelectorAll('[data-load-tpl]').forEach(b => {
+      b.onclick = () => {
+        const tpl = TVStore.templates[b.dataset.loadTpl]; if (!tpl) return;
+        TVStore.indicators = JSON.parse(JSON.stringify(tpl.indicators)); TVStore.settings = JSON.parse(JSON.stringify(tpl.settings));
+        TVStore.saveIndicators(); TVStore.saveSettings();
+        const p = activePane(); p.drawings = JSON.parse(JSON.stringify(tpl.drawings || []));
+        p.saveDrawings(); p.syncIndicators(); p.scheduleOverlayDraw();
+        document.getElementById('layoutModal')?.classList.remove('open'); showToast(`Loaded "${b.dataset.loadTpl}"`);
+      };
+    });
+    box.querySelectorAll('[data-del-tpl]').forEach(b => { b.onclick = () => { delete TVStore.templates[b.dataset.delTpl]; TVStore.saveTemplates(); renderSavedLayouts(); }; });
+  }
+
+  const saveLayoutBtn = document.getElementById('saveLayoutTemplateBtn');
+  if (saveLayoutBtn) {
+    saveLayoutBtn.onclick = () => {
+      const inp = document.getElementById('newLayoutNameInput'), name = (inp?.value || '').trim(); if (!name) return;
+      const p = activePane();
+      TVStore.templates[name] = { indicators: JSON.parse(JSON.stringify(TVStore.indicators)), settings: JSON.parse(JSON.stringify(TVStore.settings)), drawings: JSON.parse(JSON.stringify(p.drawings)) };
+      TVStore.saveTemplates(); if (inp) inp.value = ''; renderSavedLayouts(); showToast(`Saved "${name}"`);
+    };
+  }
+
+  document.querySelectorAll('[data-close]').forEach(btn => { btn.onclick = () => { closeAllPopovers(); document.getElementById(btn.dataset.close)?.classList.remove('open'); }; });
+  document.querySelectorAll('[data-close-sheet]').forEach(btn => { btn.onclick = () => document.getElementById(btn.dataset.closeSheet)?.classList.remove('open'); });
+  document.querySelectorAll('.modal-backdrop, .sheet-backdrop').forEach(bg => { bg.onclick = (e) => { if (e.target === bg) { closeAllPopovers(); bg.classList.remove('open'); } }; });
+
+  window.addEventListener('click', (e) => {
+    if (e.target.closest('#cpConfirmOkBtn')) return;
+    if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn')) palettePopover?.classList.remove('open');
+    if (!e.target.closest('#toolTemplatesPopover, #objTemplatesBtn, #deBottomDotsBtn, [data-del-ttpl], [data-move-ttpl], .tool-tpl-item')) toolTplPopover?.classList.remove('open');
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) { if (e.key === 'Escape') document.activeElement.blur(); return; }
+    if (e.key === 'Escape') {
+      if (document.body.classList.contains('zen-fullscreen')) { exitFullscreen(); return; }
+      if (activePane().replayActive) { exitReplayUI(); return; }
+      closeAllSheetsAndModals(); activePane().resetActivePlacement(); setActiveTool('cursor');
+      const p = activePane(); p.selectedDrawingId = null; updateObjectEditBar(); p.scheduleOverlayDraw();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (TVHistory?.undo(activePane())) showToast('Undo');
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      e.preventDefault();
+      if (TVHistory?.redo(activePane())) showToast('Redo');
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (activePane().selectedDrawingId) {
+        e.preventDefault();
+        document.getElementById('objDeleteBtn')?.click();
+      }
+    }
+  });
+
+  setInterval(async () => {
+    if (!appBooted) return;
+    await DataFeed.refreshAllWatchlistQuotes();
+    if (document.getElementById('view-watchlist')?.classList.contains('active')) renderWatchlist();
+  }, 3000);
+
+  setInterval(async () => {
+    if (!appBooted || !TVStore.mt5.connected) return;
+    await MT5Engine.refreshAccountData();
+    if (document.getElementById('view-trading')?.classList.contains('active')) renderTradingView();
+  }, 4000);
+
+  function bringElementFrontmost(el, layerLevel = 9999) {
+    if (!el) return;
+    el.style.position = el.style.position || 'fixed';
+    el.style.zIndex = String(layerLevel);
+    el.style.opacity = '1';
+    el.style.visibility = 'visible';
+  }
+
+  function enforceFrontOfScreenForActiveOverlays() {
+    const colorPop = document.getElementById('tvColorPalettePopover');
+    const tplPop = document.getElementById('toolTemplatesPopover');
+    const hubDrawer = document.getElementById('slidingHubDrawer');
+    const hubBackdrop = document.getElementById('slidingHubBackdrop');
+
+    if (hubDrawer?.classList.contains('open')) {
+      if (hubBackdrop) hubBackdrop.style.zIndex = '9950';
+      bringElementFrontmost(hubDrawer, 9960);
+    }
+
+    document.querySelectorAll('.sheet-backdrop.open').forEach((sheet, i) => {
+      bringElementFrontmost(sheet, 9970 + i);
+      const innerCard = sheet.querySelector('.sheet-card, .sheet-panel, .modal-card, .sh-card');
+      if (innerCard) bringElementFrontmost(innerCard, 9975 + i);
+    });
+
+    document.querySelectorAll('.modal-backdrop.open').forEach((modal, i) => {
+      bringElementFrontmost(modal, 9985 + i);
+      const innerCard = modal.querySelector('.modal-card, .sheet-card, .modal-content');
+      if (innerCard) bringElementFrontmost(innerCard, 9990 + i);
+    });
+
+    if (tplPop?.classList.contains('open')) {
+      bringElementFrontmost(tplPop, 10002);
+    }
+
+    if (colorPop?.classList.contains('open')) {
+      bringElementFrontmost(colorPop, 10010);
+      ensurePaletteOkButton();
+    }
+
+    injectFontSize6And8();
+  }
+
+  const overlayObserver = new MutationObserver(() => {
+    enforceFrontOfScreenForActiveOverlays();
+  });
+
+  overlayObserver.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['class']
+  });
+
+  document.addEventListener('click', () => {
+    setTimeout(enforceFrontOfScreenForActiveOverlays, 0);
+  }, true);
+
+  window.TVUI = {
+    toast: showToast, applyTheme, updateSyncStatusUI, updateMenuProfileStats, renderFavToolbar,
+    selectPane, closeAllPopovers, setActiveTool, updateObjectEditBar, updateReplayBarUI,
+    openDrawingEditModal, renderWatchlist, renderIndicatorsModalList, renderTradingView,
+    registerLatestAlertFromPane, checkAndTriggerPriceAlerts
+  };
+
+  const uBtn = document.getElementById('undoBtn');
+  const rBtn = document.getElementById('redoBtn');
+  if (uBtn) {
+    uBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = TVHistory ? TVHistory.undo(activePane()) : false;
+      showToast(ok ? 'Undo' : 'Nothing to undo');
+    };
+  }
+  if (rBtn) {
+    rBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = TVHistory ? TVHistory.redo(activePane()) : false;
+      showToast(ok ? 'Redo' : 'Nothing to redo');
+    };
+  }
+
+  const panesWrapEl = document.getElementById('panesWrap');
+  if (panesWrapEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => { if (appBooted) { clampMovableWidgetsInBounds(); panes.forEach(p => p.resize()); } }).observe(panesWrapEl);
+  }
+
+  purgeDeletedFromStore();
+  applyTheme(TVStore.theme, true, false);
+  initFirstTimeGmailGate();
+})();
