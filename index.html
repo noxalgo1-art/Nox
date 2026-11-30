@@ -1,0 +1,947 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <title>NoxAlgo — Supercharts Pro</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="theme-dark">
+
+  <!-- SPLASH SCREEN -->
+  <div class="splash-screen" id="splashScreen">
+    <div class="splash-inner">
+      <div class="splash-logo">
+        <svg viewBox="0 0 64 64" width="60" height="60" fill="none">
+          <circle cx="32" cy="32" r="30" stroke="currentColor" stroke-opacity="0.18" stroke-width="2"/>
+          <polygon points="22,16 48,32 22,48 28,32" fill="#F23645"/>
+          <polygon points="22,16 32,32 22,48" fill="#FF6B78"/>
+        </svg>
+      </div>
+      <div class="splash-title">NoxAlgo</div>
+      <div class="splash-bar"><div class="splash-bar-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- GMAIL AUTHENTICATION GATE -->
+  <div class="auth-screen hidden" id="authScreen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="auth-logo-badge">
+          <svg viewBox="0 0 64 64" width="38" height="38" fill="none">
+            <polygon points="18,14 50,32 18,50 25,32" fill="#F23645"/>
+          </svg>
+        </div>
+        <h1>NoxAlgo</h1>
+        <p>Verified Gmail Sign-In Required</p>
+      </div>
+
+      <div id="authFormStep">
+        <div class="auth-tabs">
+          <button type="button" class="auth-tab active" data-auth-mode="login">Sign In</button>
+          <button type="button" class="auth-tab" data-auth-mode="signup">Create Account</button>
+        </div>
+
+        <form id="gmailAuthForm" novalidate>
+          <div class="auth-field hidden" id="nameFieldWrap">
+            <label for="authName">Full Name</label>
+            <input type="text" id="authName" placeholder="Enter your name" autocomplete="name" />
+          </div>
+
+          <div class="auth-field">
+            <label for="authEmail">Valid Gmail ID</label>
+            <input type="email" id="authEmail" placeholder="yourname@gmail.com" required autocomplete="email" />
+          </div>
+
+          <div class="auth-field">
+            <label for="authPassword">Password</label>
+            <input type="password" id="authPassword" placeholder="Minimum 6 characters" required autocomplete="current-password" />
+          </div>
+
+          <div class="auth-error hidden" id="authErrorBox"></div>
+
+          <button type="submit" class="auth-primary-btn" id="authSubmitBtn">Sign In with Verified Gmail</button>
+        </form>
+
+        <div class="auth-divider"><span>OR</span></div>
+
+        <button type="button" class="google-signin-btn" id="googleSignInBtn">
+          <svg width="18" height="18" viewBox="0 0 48 48">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span>Verify with Google Account</span>
+        </button>
+      </div>
+
+      <div class="verify-step hidden" id="verifyEmailStep">
+        <div class="verify-icon">✉️</div>
+        <h2>Verify Your Gmail</h2>
+        <p>We sent a real verification link to:<br><strong id="verifyTargetEmail">user@gmail.com</strong></p>
+        <p class="verify-sub">Open your Gmail inbox, tap the verification link, then tap below.</p>
+
+        <div class="auth-error hidden" id="verifyErrorBox"></div>
+
+        <button type="button" class="auth-primary-btn" id="checkVerifiedBtn">I've Verified — Open Chart</button>
+        <button type="button" class="auth-secondary-btn" id="resendVerifyBtn">Resend Verification Email</button>
+        <button type="button" class="auth-link-btn" id="changeGmailBtn">Use another Gmail ID</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIFIED FULLSCREEN TOP-RIGHT PILL -->
+  <div class="fs-unified-pill" id="fsTopRightBar">
+    <div class="fs-drum-slot" id="fsSymWheelBtn" title="Spin Symbol">
+      <span class="mw-prev" id="fsSymPrev">BTCUSD</span>
+      <span class="mw-curr" id="fsSymWheelLabel">XAUUSD</span>
+      <span class="mw-next" id="fsSymNext">EURUSD</span>
+    </div>
+    <span class="fs-pill-sep"></span>
+    <div class="fs-drum-slot fs-tf-slot" id="fsTfWheelBtn" title="Spin Timeframe (1m - 1M)">
+      <span class="mw-prev" id="fsTfPrev">1M</span>
+      <span class="mw-curr" id="fsTfWheelLabel">1m</span>
+      <span class="mw-next" id="fsTfNext">3m</span>
+    </div>
+    <span class="fs-pill-sep"></span>
+    <button type="button" class="fs-pill-exit-btn" id="exitFsBtn" title="Exit Fullscreen" aria-label="Exit Fullscreen">
+      <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><polyline points="21 15 21 21 15 21"/><polyline points="3 9 3 3 9 3"/></svg>
+    </button>
+  </div>
+
+  <!-- ================= MAIN APP SHELL ================= -->
+  <div class="app-shell hidden" id="appShell">
+
+    <!-- ================= TAB 1: PERSISTENT SUPERCHARTS ================= -->
+    <section class="main-view active" id="view-chart">
+      <header class="chart-topbar" id="chartTopbar">
+        <div class="ctop-left">
+          <button type="button" class="tv-btn sym-head-btn" id="topSymTitleBtn" title="Search or Add Symbol">
+            <span class="sym-badge-dot" id="topSymDot">Au</span>
+            <span id="topSymDesc">Gold Spot / U.S. Dollar · OANDA</span>
+          </button>
+        </div>
+        <div class="ctop-right">
+          <span class="sync-mini-dot" id="topSyncStatusDot" title="Firebase Cloud Sync"></span>
+          <button type="button" class="tv-btn icon-only" id="replayToggleBtn" title="Bar Replay">
+            <svg viewBox="0 0 24 24"><polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/></svg>
+          </button>
+          <button type="button" class="tv-btn icon-only" id="undoBtn" title="Undo Drawing">
+            <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+          </button>
+          <button type="button" class="tv-btn icon-only" id="redoBtn" title="Redo Drawing">
+            <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/></svg>
+          </button>
+          <button type="button" class="tv-btn icon-only" id="toggleQuickTradeBtn" title="MT5 Quick Order">
+            <svg viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- TRADINGVIEW TOP TOOL PLACEMENT BANNER -->
+      <div class="tool-place-banner hidden" id="toolPlaceBanner">
+        <span class="tpb-badge" id="toolPlaceStepBadge">1 of 2</span>
+        <span class="tpb-text" id="toolPlaceText">Move target &amp; tap to set first point</span>
+        <button type="button" class="tv-btn icon-only" id="cancelToolPlaceBtn" title="Cancel Tool">
+          <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+        </button>
+      </div>
+
+      <div class="chart-stage" id="chartStage">
+        <!-- MOVABLE & ROTATABLE FAVORITE DRAWING TOOLS BAR -->
+        <div class="fav-toolbar vertical" id="favToolbar">
+          <div class="fav-head">
+            <span class="drag-grip" data-drag-target="favToolbar" title="Drag Favorites Bar">⋮⋮</span>
+            <button type="button" class="fav-rot-btn" id="favRotateBtn" title="Rotate Vertical / Horizontal">↻</button>
+          </div>
+          <div class="fav-items" id="favItemsContainer"></div>
+        </div>
+
+        <!-- TRADINGVIEW-STYLE FLOATING TOOL SETTINGS BAR -->
+        <div class="object-edit-bar" id="objectEditBar">
+          <span class="drag-grip" data-drag-target="objectEditBar" title="Drag Edit Bar">⋮⋮</span>
+          <button type="button" class="tv-bar-icon-btn" id="objTemplatesBtn" title="Tool Templates">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objStrokeColorBtn" title="Line / Target Color">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="tv-color-underline" id="objStrokeBar" style="background:#2962FF;"></span>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objFillColorBtn" title="Fill / Stop Color">
+            <svg viewBox="0 0 24 24"><path d="m19 11-8-8-8.6 8.6a2 2 0 0 0 0 2.8l5.2 5.2c.8.8 2 .8 2.8 0L19 11Z"/><path d="m5 2 5 5"/><path d="M2 13h15"/><path d="M22 20a2 2 0 1 1-4 0c0-1.6 1.7-2.4 2-4 .3 1.6 2 2.4 2 4Z"/></svg>
+            <span class="tv-color-underline" id="objFillBar" style="background:rgba(41,98,255,0.25);"></span>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objTextQuickBtn" title="Edit Text Label">
+            <span class="tv-t-glyph">T</span>
+          </button>
+          <button type="button" class="tv-bar-text-btn" id="objWidthQuickBtn" title="Line Thickness">2px</button>
+          <button type="button" class="tv-bar-icon-btn" id="objDashQuickBtn" title="Line Style">
+            <svg viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12" stroke-width="2"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objSettingsModalBtn" title="Tool Settings">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objMoreActionsBtn" title="More Actions">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objDeleteBtn" title="Delete Drawing" style="color:var(--bear);">
+            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="objDoneBtn" title="Close Tool Bar">
+            <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <!-- TOOL-SPECIFIC TEMPLATES POPOVER -->
+        <div class="tool-tpl-popover" id="toolTemplatesPopover">
+          <div class="tpl-pop-head" id="toolTplHeaderTitle">Trend Line Templates</div>
+          <button type="button" class="tpl-menu-action" id="openSaveToolTplPromptBtn">
+            <span>Save As...</span>
+          </button>
+          <button type="button" class="tpl-menu-action" id="resetToolToDefaultBtn">
+            <span>Apply Default</span>
+          </button>
+          <div class="tool-tpl-list" id="toolTemplatesList"></div>
+        </div>
+
+        <!-- BAR REPLAY FLOATING CONTROL BAR -->
+        <div class="replay-control-bar hidden" id="replayControlBar">
+          <span class="drag-grip" data-drag-target="replayControlBar" title="Drag Replay Bar">⋮⋮</span>
+          <button type="button" class="tv-bar-icon-btn" id="replayJumpBtn" title="Select Replay Start Candle">
+            <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="replayPlayPauseBtn" title="Play / Pause Replay">
+            <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="currentColor"/></svg>
+          </button>
+          <button type="button" class="tv-bar-icon-btn" id="replayStepBtn" title="Step Forward (+1 Candle)">
+            <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor"/><line x1="19" y1="5" x2="19" y2="19" stroke-width="2"/></svg>
+          </button>
+          <button type="button" class="tv-bar-text-btn num" id="replaySpeedBtn" title="Replay Speed">1x</button>
+          <button type="button" class="tv-bar-icon-btn" id="replayExitBtn" title="Exit Bar Replay" style="color:var(--bear);">
+            <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <!-- MULTI-POINT PATTERN FINISH BAR -->
+        <div class="multi-pt-bar hidden" id="multiPtFinishBar">
+          <span id="multiPtLabel">Pattern (1 pt)</span>
+          <button type="button" class="obj-btn on" id="finishMultiPtBtn">✓ Done</button>
+          <button type="button" class="obj-btn" id="cancelMultiPtBtn">✕</button>
+        </div>
+
+        <!-- MOVABLE Floating MT5 Quick Order Box -->
+        <div class="quick-trade-float" id="quickTradeFloat">
+          <span class="drag-grip" data-drag-target="quickTradeFloat" title="Drag order box">⋮⋮</span>
+          <div class="qt-side qt-sell" id="qtFloatSellBtn">
+            <span class="qt-lbl">MT5 SELL</span>
+            <span class="qt-px num" id="qtFloatSellPx">--</span>
+          </div>
+          <input type="number" class="qt-lot num" id="qtFloatLotInp" value="0.01" step="0.01" min="0.01" />
+          <div class="qt-side qt-buy" id="qtFloatBuyBtn">
+            <span class="qt-lbl">MT5 BUY</span>
+            <span class="qt-px num" id="qtFloatBuyPx">--</span>
+          </div>
+          <button type="button" class="qt-close" id="closeQuickTradeBtn">✕</button>
+        </div>
+
+        <!-- Multi-Pane Persistent Chart Grid -->
+        <div class="panes-wrap grid-1x1" id="panesWrap">
+          <div class="chart-pane selected" id="pane0">
+            <div class="lwc-host" id="lwcContainer0"></div>
+            <canvas class="draw-overlay-canvas" id="drawCanvas0"></canvas>
+          </div>
+          <div class="chart-pane hidden" id="pane1">
+            <div class="lwc-host" id="lwcContainer1"></div>
+            <canvas class="draw-overlay-canvas" id="drawCanvas1"></canvas>
+          </div>
+          <div class="chart-pane hidden" id="pane2">
+            <div class="lwc-host" id="lwcContainer2"></div>
+            <canvas class="draw-overlay-canvas" id="drawCanvas2"></canvas>
+          </div>
+          <div class="chart-pane hidden" id="pane3">
+            <div class="lwc-host" id="lwcContainer3"></div>
+            <canvas class="draw-overlay-canvas" id="drawCanvas3"></canvas>
+          </div>
+        </div>
+
+        <!-- CLEAN LAYOUT DRAWER -->
+        <div class="sliding-hub-backdrop" id="slidingHubBackdrop"></div>
+        <aside class="sliding-hub-drawer" id="slidingHubDrawer">
+          <div class="sh-head">
+            <div>
+              <div class="sh-main-title">Layout</div>
+              <div class="sh-sub-title">Multi-Pane &amp; Sync</div>
+            </div>
+            <button type="button" class="tv-btn icon-only" id="closeSlidingHubBtn" title="Close">✕</button>
+          </div>
+
+          <div class="sh-body">
+            <div class="sec-cap">GRID LAYOUT</div>
+            <div class="hub-grid">
+              <button type="button" class="hub-card active" data-grid="1x1"><span>1×1</span><small>Single Chart</small></button>
+              <button type="button" class="hub-card" data-grid="2x1"><span>2×1</span><small>2 Columns</small></button>
+              <button type="button" class="hub-card" data-grid="1x2"><span>1×2</span><small>2 Rows</small></button>
+              <button type="button" class="hub-card" data-grid="2x2"><span>2×2</span><small>4-Chart Grid</small></button>
+            </div>
+
+            <div class="hub-sync-card">
+              <div class="sec-cap" style="margin-bottom:8px;">MULTI-PANE SYNC</div>
+              <div class="hub-sync-row">
+                <span>Sync Symbol</span>
+                <label class="tv-toggle">
+                  <input type="checkbox" id="syncSymbolChk" />
+                  <span class="tv-toggle-slider"></span>
+                </label>
+              </div>
+              <div class="hub-sync-row">
+                <span>Sync Timeframe</span>
+                <label class="tv-toggle">
+                  <input type="checkbox" id="syncTfChk" />
+                  <span class="tv-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="hub-grid">
+              <button type="button" class="hub-card" id="hubReplayBtn"><span>⏪ Replay</span><small>Bar Backtest</small></button>
+              <button type="button" class="hub-card" id="hubTemplatesBtn"><span>💾 Layouts</span><small>Save / Load</small></button>
+              <button type="button" class="hub-card" id="hubCsvBtn"><span>📄 Export CSV</span><small>OHLCV Data</small></button>
+              <button type="button" class="hub-card" id="hubClearDrawingsBtn"><span style="color:var(--bear);">🗑 Clear Tools</span><small>Active Chart</small></button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- LIVE SPIN WHEEL HUD -->
+        <div class="inline-wheel-hud" id="inlineWheelHud">
+          <div class="iwh-track" id="inlineWheelTrack"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Chart Action Bar -->
+      <div class="chart-action-bar" id="chartActionBar">
+        <div class="mini-wheel-slot" id="cabSymWheelBtn" title="Spin Symbol">
+          <span class="mw-prev" id="mwSymPrev">BTCUSD</span>
+          <span class="mw-curr" id="mwSymCurr">XAUUSD</span>
+          <span class="mw-next" id="mwSymNext">EURUSD</span>
+        </div>
+
+        <div class="mini-wheel-slot" id="cabTfWheelBtn" title="Spin Timeframe (1m - 1M)">
+          <span class="mw-prev" id="mwTfPrev">1M</span>
+          <span class="mw-curr" id="mwTfCurr">1m</span>
+          <span class="mw-next" id="mwTfNext">3m</span>
+        </div>
+
+        <div class="cab-tools">
+          <button type="button" class="cab-icon-btn" id="cabDrawingsBtn" title="Drawing Tools & Favorites">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </button>
+          <button type="button" class="cab-icon-btn" id="cabIndicatorsBtn" title="Indicators">
+            <svg viewBox="0 0 24 24"><path d="M4 19h4l4-14h4"/><line x1="14" y1="12" x2="20" y2="18"/><line x1="20" y1="12" x2="14" y2="18"/></svg>
+          </button>
+          <button type="button" class="cab-icon-btn" id="cabChartTypeBtn" title="Chart Type">
+            <svg viewBox="0 0 24 24"><line x1="9" y1="4" x2="9" y2="20"/><rect x="7" y="8" width="4" height="7" fill="currentColor"/><line x1="17" y1="4" x2="17" y2="20"/><rect x="15" y="10" width="4" height="6"/></svg>
+          </button>
+          <button type="button" class="cab-icon-btn" id="cabMoreBtn" title="Grid Layout">
+            <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="19" cy="12" r="1.7" fill="currentColor"/></svg>
+          </button>
+          <button type="button" class="cab-icon-btn" id="cabFullscreenBtn" title="Fullscreen">
+            <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><polyline points="21 15 21 21 15 21"/><polyline points="3 9 3 3 9 3"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= TAB 2: WATCHLIST ================= -->
+    <section class="main-view" id="view-watchlist">
+      <div class="tv-wl-top-bar">
+        <button type="button" class="tv-top-icon" id="wlDrawerBtn" title="Lists">
+          <svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div class="tv-wl-tabs">
+          <span class="tv-wl-flag" title="Watchlist">⚑</span>
+          <span class="tv-wl-heading">Watchlist</span>
+          <button type="button" class="tv-add-list-btn" id="wlAddListBtn">+ Add list</button>
+        </div>
+        <button type="button" class="tv-top-icon" id="wlOpenSearchBtn" title="Search & Add Symbol">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+      </div>
+
+      <div class="wl-list" id="watchlistContainer"></div>
+    </section>
+
+    <!-- ================= TAB 3: METATRADER 5 (MT5) TERMINAL ================= -->
+    <section class="main-view" id="view-trading">
+      <div class="view-header">
+        <span class="view-title">MetaTrader 5</span>
+        <span class="mt5-status-pill offline" id="mt5HeaderBadge">● Disconnected</span>
+      </div>
+      <div class="wl-list" style="padding:12px;" id="tradingViewBody"></div>
+    </section>
+
+    <!-- ================= TAB 4: MENU ================= -->
+    <section class="main-view" id="view-menu">
+      <div class="tv-menu-topbar">
+        <button type="button" class="tv-top-icon" id="menuBellBtn" title="Notifications">
+          <svg viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        </button>
+        <button type="button" class="tv-top-icon" id="openSettingsScreenBtn" title="Settings">
+          <svg viewBox="0 0 24 24"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+
+      <div class="tv-menu-scroll">
+        <div class="tv-profile-card" id="menuProfileCard">
+          <div class="tv-profile-top">
+            <img id="gmailUserAvatar" src="" alt="Profile" class="tv-avatar-img hidden" />
+            <div class="tv-avatar" id="menuAvatar">S</div>
+            <div class="tv-user-meta">
+              <div class="tv-username" id="gmailUserName">sunilsingh6646</div>
+              <div class="tv-badge" id="cloudSyncBadge">BASIC</div>
+            </div>
+            <span class="tv-chevron">›</span>
+          </div>
+          <div class="tv-stats-row">
+            <div class="tv-stat"><strong id="statDrawings">0</strong><span>Drawings</span></div>
+            <div class="tv-stat"><strong id="statAlerts">0</strong><span>MT5 Orders</span></div>
+            <div class="tv-stat"><strong id="statTemplates">0</strong><span>Symbols</span></div>
+          </div>
+        </div>
+
+        <div class="tv-dual-cards">
+          <button type="button" class="tv-mini-card" id="menuSubCard">
+            <div class="tv-mini-card-head">
+              <span class="tv-card-icon">▭</span>
+              <span class="tv-chevron">›</span>
+            </div>
+            <strong>Subscription</strong>
+            <p>Get the full power of NoxAlgo</p>
+          </button>
+
+          <button type="button" class="tv-mini-card" id="menuReferCard">
+            <div class="tv-mini-card-head">
+              <span class="tv-card-icon">👤↗</span>
+              <span class="tv-chevron">›</span>
+            </div>
+            <strong>Refer a friend</strong>
+            <p>Share what you love</p>
+          </button>
+        </div>
+
+        <div class="tv-menu-list">
+          <button type="button" class="tv-list-row" id="menuRateBtn">
+            <span class="tv-row-left">☆ Rate us</span>
+          </button>
+          <button type="button" class="tv-list-row" id="menuHelpBtn">
+            <span class="tv-row-left">? Help Center</span>
+          </button>
+          <button type="button" class="tv-list-row" id="menuAboutBtn">
+            <span class="tv-row-left">ⓘ About</span>
+            <span class="tv-chevron">›</span>
+          </button>
+        </div>
+
+        <button type="button" class="tv-signout-row" id="googleSignOutBtn">
+          <span>↪ Sign Out</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= SETTINGS SCREEN ================= -->
+    <section class="main-view" id="view-settings">
+      <div class="tv-settings-header">
+        <button type="button" class="tv-back-btn" id="backFromSettingsBtn">←</button>
+        <h2>Settings</h2>
+      </div>
+
+      <div class="tv-menu-scroll">
+        <div class="tv-menu-list">
+          <button type="button" class="tv-list-row" id="settingThemeRow">
+            <span class="tv-row-left">☾ Theme</span>
+            <span class="tv-row-right"><span id="settingThemeValue">Dark</span> ›</span>
+          </button>
+
+          <div class="tv-list-row">
+            <span class="tv-row-left">◉ Keep Screen On</span>
+            <label class="tv-toggle">
+              <input type="checkbox" id="keepScreenOnToggle" />
+              <span class="tv-toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div class="tv-menu-list">
+          <button type="button" class="tv-list-row" data-jump-nav="watchlist">
+            <span class="tv-row-left">▤ Watchlist</span>
+            <span class="tv-chevron">›</span>
+          </button>
+          <button type="button" class="tv-list-row" id="settingsChartJumpBtn">
+            <span class="tv-row-left">∿ Chart</span>
+            <span class="tv-chevron">›</span>
+          </button>
+        </div>
+
+        <div class="tv-menu-list">
+          <div class="tv-list-row">
+            <span class="tv-row-left">🔔 Push-notifications</span>
+            <label class="tv-toggle">
+              <input type="checkbox" id="pushNotifToggle" checked />
+              <span class="tv-toggle-slider"></span>
+            </label>
+          </div>
+          <div class="tv-list-row" id="settingLangRow">
+            <span class="tv-row-left">🌐 Language</span>
+            <span class="tv-row-right">English ›</span>
+          </div>
+        </div>
+
+        <div class="tv-menu-list">
+          <button type="button" class="tv-list-row" id="contactInfoRow">
+            <span class="tv-row-left">✉ Contact information</span>
+            <span class="tv-chevron">›</span>
+          </button>
+        </div>
+
+        <button type="button" class="tv-signout-row" id="deleteAccountBtn">
+          <span>👤✕ Delete account</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ================= THEME PICKER SCREEN ================= -->
+    <section class="main-view" id="view-theme-picker">
+      <div class="tv-settings-header">
+        <button type="button" class="tv-back-btn" id="backFromThemeBtn">←</button>
+        <h2>Theme</h2>
+      </div>
+
+      <div class="tv-menu-scroll">
+        <div class="theme-cards-row">
+          <button type="button" class="theme-preview-card" id="pickLightThemeCard">
+            <div class="theme-mock light-mock">
+              <div class="tm-lines"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+              <div class="tm-bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="g"></i><i class="g"></i><i class="g"></i></div>
+            </div>
+            <span class="tm-radio" id="radioLightTheme"></span>
+            <strong class="tm-label">Light</strong>
+          </button>
+
+          <button type="button" class="theme-preview-card" id="pickDarkThemeCard">
+            <div class="theme-mock dark-mock">
+              <div class="tm-lines"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+              <div class="tm-bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="g"></i><i class="g"></i><i class="g"></i></div>
+            </div>
+            <span class="tm-radio" id="radioDarkTheme"></span>
+            <strong class="tm-label">Dark</strong>
+          </button>
+        </div>
+
+        <div class="tv-menu-list" style="margin-top:20px;">
+          <div class="tv-list-row">
+            <div>
+              <div style="font-size:15px;">System theme</div>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Theme will change depending on phone settings</div>
+            </div>
+            <label class="tv-toggle">
+              <input type="checkbox" id="systemThemeToggle" />
+              <span class="tv-toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= BOTTOM 4-TAB NAVIGATION BAR ================= -->
+    <nav class="tv-bottom-nav" id="tvBottomNav">
+      <button type="button" class="bnav-btn" data-nav="watchlist">
+        <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="13" y2="16"/></svg>
+        <span>Watchlist</span>
+      </button>
+      <button type="button" class="bnav-btn active" data-nav="chart">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><polyline points="7 14 10.5 10.5 13.5 13.5 17 9"/></svg>
+        <span>Chart</span>
+      </button>
+      <button type="button" class="bnav-btn" data-nav="trading">
+        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>
+        <span>MT5 Trade</span>
+      </button>
+      <button type="button" class="bnav-btn" data-nav="menu">
+        <svg viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        <span>Menu</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ================= MODALS & SHEETS ================= -->
+
+  <!-- SAVE TEMPLATE NAME MODAL (NO BROWSER ALERT POPUP) -->
+  <div class="modal-backdrop" id="saveTplNameModal">
+    <div class="tv-modal" style="max-width:340px;">
+      <div class="modal-head">
+        <span>Save Drawing Template</span>
+        <button type="button" class="tv-btn icon-only" data-close="saveTplNameModal">✕</button>
+      </div>
+      <div style="padding:14px;display:flex;flex-direction:column;gap:10px;">
+        <input type="text" id="tplSaveInputBox" class="modal-input" style="width:100%;padding:9px 10px;font-size:13px;" placeholder="Enter template name (e.g. BOS, MSS)..." />
+        <div style="display:flex;justify-content:flex-end;gap:6px;">
+          <button type="button" class="obj-btn" data-close="saveTplNameModal">Cancel</button>
+          <button type="button" class="tv-btn active" id="confirmSaveTplNameBtn">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 1. All Drawing Tools & Favorite Bar Sheet (Pen Icon) -->
+  <div class="sheet-backdrop" id="drawingsSheet">
+    <div class="tv-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-head">
+        <span>Drawing tools</span>
+        <button type="button" class="tv-btn icon-only" data-close-sheet="drawingsSheet">✕</button>
+      </div>
+      <div class="modal-search">
+        <input type="text" id="drawSearchInput" placeholder="Search all TradingView tools (Trend, Fib, Pitchfork, Long, Short, Rect...)" />
+      </div>
+      <div class="sheet-tabs" id="drawCatTabs">
+        <button type="button" class="stab active" data-dcat="Favorites">★ Favorites</button>
+        <button type="button" class="stab" data-dcat="Tools">Tools</button>
+        <button type="button" class="stab" data-dcat="Trend tools">Trend tools</button>
+        <button type="button" class="stab" data-dcat="Gann and Fibonacci">Gann &amp; Fib</button>
+        <button type="button" class="stab" data-dcat="Patterns">Patterns</button>
+        <button type="button" class="stab" data-dcat="Forecasting and measurement">Positions</button>
+        <button type="button" class="stab" data-dcat="Geometric shapes">Shapes</button>
+        <button type="button" class="stab" data-dcat="Annotations">Annotations</button>
+      </div>
+      <div class="sheet-grid-body" id="drawToolsGrid"></div>
+      <div class="sheet-footer-toggle">
+        <span>Show Favorite Toolbar</span>
+        <label class="tv-toggle">
+          <input type="checkbox" id="showFavToolbarChk" checked />
+          <span class="tv-toggle-slider"></span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. TradingView Context Action Sheet -->
+  <div class="sheet-backdrop" id="toolContextSheet">
+    <div class="tv-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="tv-context-list">
+        <button type="button" class="tv-ctx-row" id="ctxTemplateBtn">
+          <span>⊞ Template</span>
+          <span class="tv-chevron">›</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxVisibilityBtn">
+          <span>◷ Visibility on intervals</span>
+          <span class="tv-chevron">›</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxCloneBtn">
+          <span>❐ Clone</span>
+        </button>
+        <button type="button" class="tv-ctx-row hidden" id="ctxReverseBtn">
+          <span>⇅ Reverse (Long ↔ Short)</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxLockBtn">
+          <span id="ctxLockLabel">🔒 Lock</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxHideBtn">
+          <span>👁 Hide</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxRemoveBtn" style="color:var(--bear);">
+          <span>🗑 Remove</span>
+        </button>
+        <button type="button" class="tv-ctx-row" id="ctxSettingsBtn">
+          <span>⚙ Settings...</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Full TradingView Tool Settings Modal -->
+  <div class="modal-backdrop" id="drawingEditModal">
+    <div class="tv-modal" style="max-width:410px;">
+      <div class="modal-head">
+        <span id="drawEditModalTitle">Trendline</span>
+        <button type="button" class="tv-btn icon-only" data-close="drawingEditModal">✕</button>
+      </div>
+      <div class="sheet-tabs" id="drawEditTabs">
+        <button type="button" class="stab hidden" id="deTabInputsBtn" data-detab="inputs">Inputs</button>
+        <button type="button" class="stab active" id="deTabStyleBtn" data-detab="style">Style</button>
+        <button type="button" class="stab" id="deTabTextBtn" data-detab="text">Text</button>
+        <button type="button" class="stab" id="deTabCoordsBtn" data-detab="coords">Coordinates</button>
+        <button type="button" class="stab" id="deTabVisBtn" data-detab="visibility">Visibility</button>
+      </div>
+      <div class="modal-body" style="padding:12px 14px;">
+        <!-- INPUTS TAB -->
+        <div class="de-pane" id="de-inputs" style="display:none;flex-direction:column;gap:10px;">
+          <div class="form-row">
+            <span>Account size</span>
+            <input type="number" id="dePosAccountInp" class="modal-input num" style="width:130px;" value="1000" step="100" />
+          </div>
+          <div class="form-row">
+            <span>Lot size</span>
+            <input type="number" id="dePosLotInp" class="modal-input num" style="width:130px;" value="1" step="0.01" min="0.01" />
+          </div>
+          <div class="form-row">
+            <span>Risk %</span>
+            <input type="number" id="dePosRiskPctInp" class="modal-input num" style="width:130px;" value="1.00" step="0.25" />
+          </div>
+          <div class="form-row">
+            <span>Entry price</span>
+            <input type="number" id="dePosEntryPxInp" class="modal-input num" style="width:130px;" step="any" />
+          </div>
+          <div class="sec-cap" style="margin-top:4px;">PROFIT LEVEL</div>
+          <div class="form-row">
+            <span>Target Price</span>
+            <input type="number" id="dePosTpPxInp" class="modal-input num" style="width:130px;" step="any" />
+          </div>
+          <div class="sec-cap" style="margin-top:4px;">STOP LEVEL</div>
+          <div class="form-row">
+            <span>Stop Price</span>
+            <input type="number" id="dePosSlPxInp" class="modal-input num" style="width:130px;" step="any" />
+          </div>
+        </div>
+
+        <!-- STYLE TAB -->
+        <div class="de-pane" id="de-style" style="display:block;">
+          <div class="form-row" id="deStrokeRow" style="margin-bottom:10px;">
+            <span>Line</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="tv-swatch-btn" id="deLineColorBtn"></button>
+              <button type="button" class="obj-btn de-w-btn" data-w="1">1px</button>
+              <button type="button" class="obj-btn de-w-btn on" data-w="2">2px</button>
+              <button type="button" class="obj-btn de-w-btn" data-w="3">3px</button>
+              <button type="button" class="obj-btn de-w-btn" data-w="4">4px</button>
+            </div>
+          </div>
+          <div class="form-row" style="margin-bottom:10px;">
+            <span>Line Style</span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="obj-btn de-d-btn on" data-d="solid">Solid</button>
+              <button type="button" class="obj-btn de-d-btn" data-d="dashed">Dashed</button>
+              <button type="button" class="obj-btn de-d-btn" data-d="dotted">Dotted</button>
+            </div>
+          </div>
+          <div class="form-row" id="deFillRow" style="margin-bottom:10px;">
+            <label class="chk-row"><input type="checkbox" id="deFillEnabledChk" checked /> <span>Background Fill</span></label>
+            <button type="button" class="tv-swatch-btn" id="deFillColorBtn"></button>
+          </div>
+          <div id="dePositionExtraBox" class="hidden" style="flex-direction:column;gap:8px;margin-bottom:10px;">
+            <div class="form-row">
+              <span>Stop color</span>
+              <button type="button" class="tv-swatch-btn" id="dePosSlColorBtn"></button>
+            </div>
+            <div class="form-row">
+              <span>Target color</span>
+              <button type="button" class="tv-swatch-btn" id="dePosTpColorBtn"></button>
+            </div>
+            <div class="form-row">
+              <label class="chk-row"><input type="checkbox" id="dePosCompactChk" /> <span>Compact stats mode</span></label>
+            </div>
+            <div class="form-row">
+              <label class="chk-row"><input type="checkbox" id="dePosAlwaysStatsChk" checked /> <span>Always show stats</span></label>
+            </div>
+          </div>
+          <div class="form-row" id="deExtendRow" style="margin-bottom:10px;">
+            <label class="chk-row"><input type="checkbox" id="deExtLeftChk" /> <span>Extend left</span></label>
+            <label class="chk-row"><input type="checkbox" id="deExtRightChk" /> <span>Extend right</span></label>
+          </div>
+          <div class="form-row" id="deTrendExtrasRow" style="margin-bottom:8px;">
+            <label class="chk-row"><input type="checkbox" id="deMidPointChk" /> <span>Middle point</span></label>
+            <label class="chk-row"><input type="checkbox" id="dePriceLabelsChk" /> <span>Price labels</span></label>
+          </div>
+        </div>
+
+        <!-- TEXT TAB -->
+        <div class="de-pane" id="de-text" style="display:none;flex-direction:column;gap:10px;">
+          <div class="form-row">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="tv-swatch-btn" id="deTextColorBtn"></button>
+              <div class="seg-pill-group" id="deFontSizeGroup">
+                <button type="button" class="obj-btn de-fs-btn" data-fs="10">10</button>
+                <button type="button" class="obj-btn de-fs-btn on" data-fs="12">12</button>
+                <button type="button" class="obj-btn de-fs-btn" data-fs="14">14</button>
+                <button type="button" class="obj-btn de-fs-btn" data-fs="16">16</button>
+                <button type="button" class="obj-btn de-fs-btn" data-fs="20">20</button>
+              </div>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="obj-btn" id="deTextBoldBtn" style="font-weight:800;min-width:28px;">B</button>
+              <button type="button" class="obj-btn" id="deTextItalicBtn" style="font-style:italic;min-width:28px;">I</button>
+            </div>
+          </div>
+          <textarea id="deTextInp" class="modal-input" rows="2" style="width:100%;resize:none;" placeholder="Add text (e.g. Bos, Choch, IDM, MSS)..."></textarea>
+          <div class="form-row">
+            <span>Vertical</span>
+            <div class="seg-pill-group" id="deTextVAlignGroup">
+              <button type="button" class="obj-btn de-va-btn" data-va="top">Top</button>
+              <button type="button" class="obj-btn de-va-btn on" data-va="middle">Middle</button>
+              <button type="button" class="obj-btn de-va-btn" data-va="bottom">Bottom</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <span>Horizontal</span>
+            <div class="seg-pill-group" id="deTextHAlignGroup">
+              <button type="button" class="obj-btn de-ha-btn" data-ha="left">Left</button>
+              <button type="button" class="obj-btn de-ha-btn on" data-ha="center">Center</button>
+              <button type="button" class="obj-btn de-ha-btn" data-ha="right">Right</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- COORDINATES TAB -->
+        <div class="de-pane" id="de-coords" style="display:none;flex-direction:column;gap:10px;">
+          <div class="form-row">
+            <span>#1 (price)</span>
+            <input type="number" id="deCoordP1Inp" class="modal-input num" style="width:140px;" step="any" />
+          </div>
+          <div class="form-row" id="deCoordP2Row">
+            <span>#2 (price)</span>
+            <input type="number" id="deCoordP2Inp" class="modal-input num" style="width:140px;" step="any" />
+          </div>
+        </div>
+
+        <!-- VISIBILITY TAB -->
+        <div class="de-pane" id="de-visibility" style="display:none;flex-direction:column;gap:10px;">
+          <div class="form-row" style="padding-bottom:6px;border-bottom:1px solid var(--border-col);">
+            <span style="font-weight:700;">Show on All Timeframes</span>
+            <label class="tv-toggle">
+              <input type="checkbox" id="deVisAllChk" checked />
+              <span class="tv-toggle-slider"></span>
+            </label>
+          </div>
+          <div class="vis-tf-grid" id="deVisTfGrid">
+            <label class="chk-row"><input type="checkbox" data-vistf="60" checked /> <span>1m</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="180" checked /> <span>3m</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="300" checked /> <span>5m</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="900" checked /> <span>15m</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="1800" checked /> <span>30m</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="3600" checked /> <span>1H</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="7200" checked /> <span>2H</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="14400" checked /> <span>4H</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="43200" checked /> <span>12H</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="86400" checked /> <span>1D</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="604800" checked /> <span>1W</span></label>
+            <label class="chk-row"><input type="checkbox" data-vistf="2592000" checked /> <span>1M</span></label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot-bar">
+        <button type="button" class="obj-btn" id="deBottomDotsBtn" title="Save & Manage Templates">•••</button>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="obj-btn" data-close="drawingEditModal">Cancel</button>
+          <button type="button" class="tv-btn active" id="applyDrawEditBtn">Ok</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. TradingView 10x8 Color Palette & Smooth Opacity Popover -->
+  <div class="color-palette-popover" id="tvColorPalettePopover">
+    <div class="cp-grid" id="cpSwatchesGrid"></div>
+    <div class="cp-opacity-block">
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--text-muted);margin-bottom:4px;">
+        <span>Opacity</span>
+        <span id="cpOpacityVal" class="num">100%</span>
+      </div>
+      <input type="range" id="cpOpacitySlider" class="smooth-opacity-slider" min="0" max="100" value="100" />
+    </div>
+    <div class="cp-custom-row">
+      <span id="cpHexPreview" class="num" style="font-size:11px;color:var(--text-muted);">#2962FF</span>
+      <label class="cp-plus-btn" title="Custom Color">+
+        <input type="color" id="cpCustomHexInp" value="#2962FF" style="position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;" />
+      </label>
+    </div>
+  </div>
+
+  <!-- 5. Chart Type Grid Sheet -->
+  <div class="sheet-backdrop" id="chartTypeSheet">
+    <div class="tv-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-head">
+        <span>Chart type</span>
+        <button type="button" class="tv-btn icon-only" data-close-sheet="chartTypeSheet">✕</button>
+      </div>
+      <div class="sheet-grid-body" id="chartTypeGrid"></div>
+    </div>
+  </div>
+
+  <!-- 6. TradingView Symbol Search & Add Modal -->
+  <div class="modal-backdrop" id="symbolModal">
+    <div class="tv-modal tv-sym-search-modal">
+      <div class="tv-sym-search-head">
+        <button type="button" class="tv-back-btn" style="margin:0;" data-close="symbolModal">←</button>
+        <input type="text" id="symSearchInput" placeholder="Search (use = to do math)" />
+      </div>
+      <div class="tv-sym-cat-pills" id="symCatPills">
+        <button type="button" class="sym-cat-pill active" data-symcat="ALL">All</button>
+        <button type="button" class="sym-cat-pill" data-symcat="Forex">Forex</button>
+        <button type="button" class="sym-cat-pill" data-symcat="Crypto">Crypto</button>
+        <button type="button" class="sym-cat-pill" data-symcat="Commodities">Commodities</button>
+        <button type="button" class="sym-cat-pill" data-symcat="Indices">Indices</button>
+      </div>
+      <div class="modal-body" id="symModalList"></div>
+    </div>
+  </div>
+
+  <!-- 7. TradingView Indicators Modal -->
+  <div class="modal-backdrop" id="indModal">
+    <div class="tv-modal tv-ind-modal">
+      <div class="modal-head">
+        <span>Indicators &amp; Studies</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button type="button" class="obj-btn" id="clearAllIndBtn">Clear All</button>
+          <button type="button" class="tv-btn icon-only" data-close="indModal">✕</button>
+        </div>
+      </div>
+      <div class="modal-search">
+        <input type="text" id="indSearchInput" placeholder="Search EMA, SMA, Bollinger, VWAP, PSAR, RSI, MACD..." />
+      </div>
+      <div class="tv-ind-cat-pills" id="indCatPills">
+        <button type="button" class="sym-cat-pill active" data-indcat="ALL">All</button>
+        <button type="button" class="sym-cat-pill" data-indcat="Trend">Trend</button>
+        <button type="button" class="sym-cat-pill" data-indcat="Volatility">Volatility</button>
+        <button type="button" class="sym-cat-pill" data-indcat="Momentum">Momentum</button>
+        <button type="button" class="sym-cat-pill" data-indcat="Volume">Volume</button>
+      </div>
+      <div class="ind-active-strip" id="indActiveStrip"></div>
+      <div class="modal-body" id="indModalList"></div>
+    </div>
+  </div>
+
+  <!-- 8. Workspace Layouts Modal -->
+  <div class="modal-backdrop" id="layoutModal">
+    <div class="tv-modal" style="max-width:380px;">
+      <div class="modal-head">
+        <span>Saved Chart Layouts</span>
+        <button type="button" class="tv-btn icon-only" data-close="layoutModal">✕</button>
+      </div>
+      <div class="modal-body" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="newLayoutNameInput" placeholder="Layout name" class="modal-input" style="flex:1;" />
+          <button type="button" class="tv-btn active" id="saveLayoutTemplateBtn">Save</button>
+        </div>
+        <div id="savedLayoutsList" style="max-height:190px;overflow-y:auto;border:1px solid var(--border-col);border-radius:4px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-pill" id="toastPill"></div>
+
+  <!-- TradingView Lightweight Charts (Standalone UMD) -->
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+
+  <!-- Firebase Compat SDK v10.14.1 (Auth + Firestore) -->
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+
+  <script src="firebase-config.js"></script>
+  <script src="engine.js"></script>
+  <script src="chart.js"></script>
+  <script src="app.js"></script>
+</body>
+                                                                                                                                                            </html>
