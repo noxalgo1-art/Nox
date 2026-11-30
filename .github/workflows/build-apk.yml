@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Build & Sign NoxAlgo Supercharts Pro APK
+      - name: Build & Sign NoxAlgo APK
         run: |
           set -e
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -34,23 +34,84 @@ jobs:
             BUILD_TOOLS="$SDK_DIR/build-tools/34.0.0"
           fi
 
-          echo "Using ANDROID_JAR=$ANDROID_JAR"
-          echo "Using BUILD_TOOLS=$BUILD_TOOLS"
+          python3 -c "import PIL" 2>/dev/null || pip install --quiet --break-system-packages pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
 
-          rm -rf app build NoxAlgo-Supercharts-Pro.apk
+          rm -rf app build NoxAlgo.apk
           mkdir -p app/src/main/java/com/noxalgo/supercharts
           mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/values
           mkdir -p app/src/main/assets/www
           mkdir -p build/gen build/obj build/dex
 
           cp index.html engine.js chart.js app.js styles.css firebase-config.js app/src/main/assets/www/
 
+          python3 - << 'PY'
+          import glob, os
+          from PIL import Image, ImageDraw
+
+          candidates = []
+          for pattern in ['logo.png', '35314.png', '*.png', '*.jpg', '*.jpeg', '*.webp']:
+              for f in sorted(glob.glob(pattern)):
+                  if os.path.isfile(f) and f not in candidates:
+                      candidates.append(f)
+
+          if not candidates:
+              raise FileNotFoundError("Repository mein logo image (logo.png ya 35314.png) upload karein!")
+
+          src_path = candidates[0]
+          print("Using circle logo from:", src_path)
+
+          img = Image.open(src_path).convert("RGBA")
+          w, h = img.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          img = img.crop((left, top, left + side, top + side))
+
+          inset = max(1, int(side * 0.012))
+          img = img.crop((inset, inset, side - inset, side - inset))
+
+          def save_circle_icon(out_path, target_size):
+              os.makedirs(os.path.dirname(out_path), exist_ok=True)
+              scale = 4
+              big = target_size * scale
+              resized = img.resize((big, big), Image.Resampling.LANCZOS)
+              mask = Image.new("L", (big, big), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, big - 1, big - 1), fill=255)
+              resized.putalpha(mask)
+              final_icon = resized.resize((target_size, target_size), Image.Resampling.LANCZOS)
+              final_icon.save(out_path, "PNG")
+
+          for folder, px in [
+              ("mipmap-mdpi", 48),
+              ("mipmap-hdpi", 72),
+              ("mipmap-xhdpi", 96),
+              ("mipmap-xxhdpi", 144),
+              ("mipmap-xxxhdpi", 192),
+          ]:
+              save_circle_icon(f"app/src/main/res/{folder}/ic_launcher.png", px)
+              save_circle_icon(f"app/src/main/res/{folder}/ic_launcher_round.png", px)
+          PY
+
+          cat << 'EOF' > app/src/main/res/values/styles.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="NoxAlgoFullscreenTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+                  <item name="android:windowFullscreen">true</item>
+                  <item name="android:windowNoTitle">true</item>
+                  <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  <item name="android:windowBackground">#131313</item>
+              </style>
+          </resources>
+          EOF
+
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.noxalgo.supercharts"
-              android:versionCode="1"
-              android:versionName="1.0">
+              android:versionCode="3"
+              android:versionName="1.2">
 
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -60,13 +121,16 @@ jobs:
               <uses-permission android:name="android.permission.WAKE_LOCK" />
 
               <application
-                  android:label="NoxAlgo Supercharts Pro"
+                  android:label="NoxAlgo"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher_round"
                   android:usesCleartextTraffic="true"
                   android:hardwareAccelerated="true"
-                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  android:theme="@style/NoxAlgoFullscreenTheme">
 
                   <activity
                       android:name=".MainActivity"
+                      android:label="NoxAlgo"
                       android:exported="true"
                       android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
@@ -83,7 +147,8 @@ jobs:
           <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
               android:layout_height="match_parent"
-              android:background="#000000">
+              android:fitsSystemWindows="false"
+              android:background="#131313">
 
               <WebView
                   android:id="@+id/webView"
@@ -96,7 +161,11 @@ jobs:
           package com.noxalgo.supercharts;
 
           import android.app.Activity;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
+          import android.view.WindowManager;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
@@ -108,7 +177,17 @@ jobs:
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  requestWindowFeature(Window.FEATURE_NO_TITLE);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      WindowManager.LayoutParams lp = getWindow().getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      getWindow().setAttributes(lp);
+                  }
+
                   setContentView(R.layout.activity_main);
+                  applyImmersiveFullscreen();
 
                   webView = findViewById(R.id.webView);
                   WebSettings settings = webView.getSettings();
@@ -127,6 +206,26 @@ jobs:
                   webView.setWebChromeClient(new WebChromeClient());
 
                   webView.loadUrl("file:///android_asset/www/index.html");
+              }
+
+              private void applyImmersiveFullscreen() {
+                  View decor = getWindow().getDecorView();
+                  decor.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveFullscreen();
+                  }
               }
 
               @Override
@@ -177,13 +276,13 @@ jobs:
             --ks-key-alias androiddebugkey \
             --ks-pass pass:android \
             --key-pass pass:android \
-            --out NoxAlgo-Supercharts-Pro.apk \
+            --out NoxAlgo.apk \
             build/aligned.apk
 
-          "$BUILD_TOOLS/apksigner" verify NoxAlgo-Supercharts-Pro.apk
+          "$BUILD_TOOLS/apksigner" verify NoxAlgo.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NoxAlgo-Supercharts-Pro-APK
-          path: NoxAlgo-Supercharts-Pro.apk
+          name: NoxAlgo-APK
+          path: NoxAlgo.apk
