@@ -47,6 +47,7 @@
      -------------------------------------------------------------------------- */
   const STORAGE_KEYS = {
     WATCHLIST: 'tvfb_watchlist_v2',
+    MULTI_WL: 'tvfb_multi_watchlists_v1',
     CUSTOM_SYMS: 'tvfb_custom_symbols_v1',
     DRAWINGS: 'tvfb_drawings_v2',
     INDICATORS: 'tvfb_indicators_v1',
@@ -163,6 +164,46 @@
     'XMGlobal-MT5 3', 'FBS-Real', 'OctaFX-Real', 'Pepperstone-Edge01', 'MetaQuotes-Demo'
   ];
 
+  function createDefaultIndicators() {
+    return {
+      ema20: { enabled: false }, ema50: { enabled: false }, ema200: { enabled: false },
+      sma20: { enabled: false }, sma50: { enabled: false }, bb: { enabled: false },
+      vwap: { enabled: false }, psar: { enabled: false }, rsi: { enabled: false },
+      macd: { enabled: false }, atr: { enabled: false }, vol: { enabled: false }
+    };
+  }
+
+  function createDefaultSettings() {
+    return {
+      showGrid: true, bodyEnabled: true, wickEnabled: true, borderEnabled: true,
+      bodyBull: '#089981', bodyBear: '#F23645', wickBull: '#089981', wickBear: '#F23645',
+      borderBull: '#089981', borderBear: '#F23645'
+    };
+  }
+
+  function createDefaultMT5() {
+    return {
+      connected: false, mode: 'metaapi', server: 'Exness-MT5Real9', login: '', password: '',
+      metaApiToken: '', metaApiAccountId: '', bridgeUrl: 'http://127.0.0.1:8000',
+      account: { balance: 0, equity: 0, margin: 0, freeMargin: 0, currency: 'USD' },
+      positions: [], history: []
+    };
+  }
+
+  function createDefaultResume() {
+    return {
+      activeNav: 'chart',
+      layoutGrid: '1x1',
+      selectedPaneIdx: 0,
+      panes: [
+        { sym: 'XAUUSD', tf: '60', chartStyle: 'candles' },
+        { sym: 'EURUSD', tf: '300', chartStyle: 'candles' },
+        { sym: 'BTCUSD', tf: '300', chartStyle: 'candles' },
+        { sym: 'GBPUSD', tf: '900', chartStyle: 'candles' }
+      ]
+    };
+  }
+
   function safeParse(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -177,20 +218,11 @@
     authProvider: 'gmail',
     syncMode: 'BASIC',
     twelveDataKey: (localStorage.getItem(STORAGE_KEYS.TWELVE_KEY) || '').trim(),
-    watchlist: safeParse(STORAGE_KEYS.WATCHLIST, DEFAULT_WATCHLIST),
+    watchlist: safeParse(STORAGE_KEYS.WATCHLIST, [...DEFAULT_WATCHLIST]),
     customSymbols: safeParse(STORAGE_KEYS.CUSTOM_SYMS, {}),
     drawingsBySym: safeParse(STORAGE_KEYS.DRAWINGS, {}),
-    indicators: Object.assign({
-      ema20: { enabled: false }, ema50: { enabled: false }, ema200: { enabled: false },
-      sma20: { enabled: false }, sma50: { enabled: false }, bb: { enabled: false },
-      vwap: { enabled: false }, psar: { enabled: false }, rsi: { enabled: false },
-      macd: { enabled: false }, atr: { enabled: false }, vol: { enabled: false }
-    }, safeParse(STORAGE_KEYS.INDICATORS, {})),
-    settings: Object.assign({
-      showGrid: true, bodyEnabled: true, wickEnabled: true, borderEnabled: true,
-      bodyBull: '#089981', bodyBear: '#F23645', wickBull: '#089981', wickBear: '#F23645',
-      borderBull: '#089981', borderBear: '#F23645'
-    }, safeParse(STORAGE_KEYS.SETTINGS, {})),
+    indicators: Object.assign(createDefaultIndicators(), safeParse(STORAGE_KEYS.INDICATORS, {})),
+    settings: Object.assign(createDefaultSettings(), safeParse(STORAGE_KEYS.SETTINGS, {})),
     templates: safeParse(STORAGE_KEYS.TEMPLATES, {}),
     toolTemplates: safeParse(STORAGE_KEYS.TOOL_TEMPLATES, {}),
     starredTools: safeParse(STORAGE_KEYS.STARRED, ['trend', 'rect', 'fib', 'long', 'short', 'text']),
@@ -206,17 +238,68 @@
     syncSymbol: false,
     syncTf: false,
     quotes: {},
-    mt5: Object.assign({
-      connected: false, mode: 'metaapi', server: 'Exness-MT5Real9', login: '', password: '',
-      metaApiToken: '', metaApiAccountId: '', bridgeUrl: 'http://127.0.0.1:8000',
-      account: { balance: 0, equity: 0, margin: 0, freeMargin: 0, currency: 'USD' },
-      positions: [], history: []
-    }, safeParse(STORAGE_KEYS.MT5, {})),
+    mt5: Object.assign(createDefaultMT5(), safeParse(STORAGE_KEYS.MT5, {})),
     drawingCatalog: DRAWING_CATALOG,
     chartTypesCatalog: CHART_TYPES_CATALOG,
     indicatorCatalog: INDICATOR_CATALOG,
     mt5ServersList: MT5_SERVERS_LIST,
     panes: [],
+
+    resetToFreshAccountState(keepTwelveKey = false) {
+      if (!keepTwelveKey) {
+        this.twelveDataKey = '';
+      }
+      this.watchlist = [...DEFAULT_WATCHLIST];
+      this.customSymbols = {};
+      this.drawingsBySym = {};
+      this.indicators = createDefaultIndicators();
+      this.settings = createDefaultSettings();
+      this.templates = {};
+      this.toolTemplates = {};
+      this.starredTools = ['trend', 'rect', 'fib', 'long', 'short', 'text'];
+      this.showFavToolbar = true;
+      this.activeTool = 'cursor';
+      this.lastToolColor = '#2962FF';
+      this.lastToolFill = 'rgba(41, 98, 255, 0.2)';
+      this.lastPosTpColor = 'rgba(8, 153, 129, 0.25)';
+      this.lastPosSlColor = 'rgba(242, 54, 69, 0.25)';
+      this.theme = 'dark';
+      this.layoutGrid = '1x1';
+      this.selectedPaneIdx = 0;
+      this.syncSymbol = false;
+      this.syncTf = false;
+      this.mt5 = createDefaultMT5();
+
+      try {
+        if (!keepTwelveKey) localStorage.removeItem(STORAGE_KEYS.TWELVE_KEY);
+        localStorage.removeItem(STORAGE_KEYS.MULTI_WL);
+        localStorage.setItem(STORAGE_KEYS.WATCHLIST, JSON.stringify(this.watchlist));
+        localStorage.setItem(STORAGE_KEYS.CUSTOM_SYMS, JSON.stringify(this.customSymbols));
+        localStorage.setItem(STORAGE_KEYS.DRAWINGS, JSON.stringify(this.drawingsBySym));
+        localStorage.setItem(STORAGE_KEYS.INDICATORS, JSON.stringify(this.indicators));
+        localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(this.settings));
+        localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(this.templates));
+        localStorage.setItem(STORAGE_KEYS.TOOL_TEMPLATES, JSON.stringify(this.toolTemplates));
+        localStorage.setItem(STORAGE_KEYS.STARRED, JSON.stringify(this.starredTools));
+        localStorage.setItem(STORAGE_KEYS.THEME, this.theme);
+        localStorage.setItem(STORAGE_KEYS.MT5, JSON.stringify(this.mt5));
+        localStorage.setItem(STORAGE_KEYS.RESUME, JSON.stringify(createDefaultResume()));
+      } catch (_) {}
+
+      window.TVAccountWatchlists?.reset?.();
+
+      (this.panes || []).forEach((p, idx) => {
+        const def = createDefaultResume().panes[idx] || { sym: 'XAUUSD', tf: '60', chartStyle: 'candles' };
+        p.sym = def.sym;
+        p.tf = def.tf;
+        p.chartStyle = def.chartStyle;
+        p.drawings = [];
+        p.selectedDrawingId = null;
+        p.applyChartThemeAndGrid?.();
+        p.applySeriesStyle?.();
+        p.scheduleOverlayDraw?.();
+      });
+    },
 
     setTwelveDataKey(keyStr) {
       const clean = String(keyStr || '').trim();
@@ -362,17 +445,7 @@
     },
 
     getResumeState() {
-      return safeParse(STORAGE_KEYS.RESUME, {
-        activeNav: 'chart',
-        layoutGrid: '1x1',
-        selectedPaneIdx: 0,
-        panes: [
-          { sym: 'XAUUSD', tf: '60', chartStyle: 'candles' },
-          { sym: 'EURUSD', tf: '300', chartStyle: 'candles' },
-          { sym: 'BTCUSD', tf: '300', chartStyle: 'candles' },
-          { sym: 'GBPUSD', tf: '900', chartStyle: 'candles' }
-        ]
-      });
+      return safeParse(STORAGE_KEYS.RESUME, createDefaultResume());
     },
 
     saveResumeState(navOverride = null) {
@@ -391,6 +464,7 @@
     exportWorkspaceSnapshot() {
       return {
         watchlist: this.watchlist,
+        multiWatchlists: window.TVAccountWatchlists?.exportState?.() || null,
         customSymbols: this.customSymbols,
         drawingsBySym: this.drawingsBySym,
         indicators: this.indicators,
@@ -400,63 +474,92 @@
         starredTools: this.starredTools,
         theme: this.theme,
         twelveDataKey: this.twelveDataKey,
+        mt5: this.mt5,
         resume: this.getResumeState(),
         updatedAt: Date.now()
       };
     },
 
     importWorkspaceSnapshot(data) {
+      this.resetToFreshAccountState(true);
       if (!data || typeof data !== 'object') return;
+
       if (typeof data.twelveDataKey === 'string' && data.twelveDataKey.trim()) {
         this.twelveDataKey = data.twelveDataKey.trim();
         try { localStorage.setItem(STORAGE_KEYS.TWELVE_KEY, this.twelveDataKey); } catch (_) {}
       }
       if (Array.isArray(data.watchlist) && data.watchlist.length) {
-        this.watchlist = data.watchlist;
+        this.watchlist = [...data.watchlist];
         try { localStorage.setItem(STORAGE_KEYS.WATCHLIST, JSON.stringify(this.watchlist)); } catch (_) {}
       }
+      if (data.multiWatchlists && typeof data.multiWatchlists === 'object') {
+        window.TVAccountWatchlists?.importState?.(data.multiWatchlists);
+      } else {
+        window.TVAccountWatchlists?.reset?.();
+      }
       if (data.customSymbols && typeof data.customSymbols === 'object') {
-        this.customSymbols = Object.assign({}, this.customSymbols, data.customSymbols);
+        this.customSymbols = JSON.parse(JSON.stringify(data.customSymbols));
         try { localStorage.setItem(STORAGE_KEYS.CUSTOM_SYMS, JSON.stringify(this.customSymbols)); } catch (_) {}
       }
       if (data.drawingsBySym && typeof data.drawingsBySym === 'object') {
-        this.drawingsBySym = Object.assign({}, this.drawingsBySym, data.drawingsBySym);
+        this.drawingsBySym = JSON.parse(JSON.stringify(data.drawingsBySym));
         try { localStorage.setItem(STORAGE_KEYS.DRAWINGS, JSON.stringify(this.drawingsBySym)); } catch (_) {}
       }
       if (data.indicators && typeof data.indicators === 'object') {
-        this.indicators = Object.assign({}, this.indicators, data.indicators);
+        this.indicators = Object.assign(createDefaultIndicators(), JSON.parse(JSON.stringify(data.indicators)));
         try { localStorage.setItem(STORAGE_KEYS.INDICATORS, JSON.stringify(this.indicators)); } catch (_) {}
       }
       if (data.settings && typeof data.settings === 'object') {
-        this.settings = Object.assign({}, this.settings, data.settings);
+        this.settings = Object.assign(createDefaultSettings(), JSON.parse(JSON.stringify(data.settings)));
         try { localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(this.settings)); } catch (_) {}
       }
       if (data.templates && typeof data.templates === 'object') {
-        this.templates = Object.assign({}, this.templates, data.templates);
+        this.templates = JSON.parse(JSON.stringify(data.templates));
         try { localStorage.setItem(STORAGE_KEYS.TEMPLATES, JSON.stringify(this.templates)); } catch (_) {}
       }
       if (data.toolTemplates && typeof data.toolTemplates === 'object') {
-        this.toolTemplates = Object.assign({}, this.toolTemplates, data.toolTemplates);
+        this.toolTemplates = JSON.parse(JSON.stringify(data.toolTemplates));
         try { localStorage.setItem(STORAGE_KEYS.TOOL_TEMPLATES, JSON.stringify(this.toolTemplates)); } catch (_) {}
       }
       if (Array.isArray(data.starredTools) && data.starredTools.length) {
-        this.starredTools = data.starredTools;
+        this.starredTools = [...data.starredTools];
         try { localStorage.setItem(STORAGE_KEYS.STARRED, JSON.stringify(this.starredTools)); } catch (_) {}
       }
       if (data.theme === 'light' || data.theme === 'dark') {
         this.theme = data.theme;
         try { localStorage.setItem(STORAGE_KEYS.THEME, this.theme); } catch (_) {}
       }
-      if (data.resume && typeof data.resume === 'object') {
-        try { localStorage.setItem(STORAGE_KEYS.RESUME, JSON.stringify(data.resume)); } catch (_) {}
+      if (data.mt5 && typeof data.mt5 === 'object') {
+        this.mt5 = Object.assign(createDefaultMT5(), JSON.parse(JSON.stringify(data.mt5)));
+        try { localStorage.setItem(STORAGE_KEYS.MT5, JSON.stringify(this.mt5)); } catch (_) {}
       }
+      if (data.resume && typeof data.resume === 'object') {
+        const resSnap = Object.assign(createDefaultResume(), JSON.parse(JSON.stringify(data.resume)));
+        this.layoutGrid = resSnap.layoutGrid || '1x1';
+        this.selectedPaneIdx = Number(resSnap.selectedPaneIdx) || 0;
+        try { localStorage.setItem(STORAGE_KEYS.RESUME, JSON.stringify(resSnap)); } catch (_) {}
+        (this.panes || []).forEach((p, idx) => {
+          const item = resSnap.panes?.[idx];
+          if (item) {
+            p.sym = item.sym || p.sym;
+            p.tf = String(item.tf || p.tf);
+            p.chartStyle = item.chartStyle || 'candles';
+          }
+          p.drawings = p.loadDrawings ? p.loadDrawings() : this.getDrawings(p.sym);
+          p.selectedDrawingId = null;
+          p.applyChartThemeAndGrid?.();
+          p.applySeriesStyle?.();
+          p.scheduleOverlayDraw?.();
+        });
+      }
+      window.TVAccountWatchlists?.refreshUI?.();
     }
   };
 
   window.TVStore = TVStore;
 
   /* --------------------------------------------------------------------------
-     3. BASIC CLOUD SYNC ENGINE
+     3. BASIC CLOUD SYNC ENGINE (STRICT PER-GMAIL ISOLATION)
      -------------------------------------------------------------------------- */
   const CloudSyncEngine = {
     syncTimer: null,
@@ -476,7 +579,14 @@
       const hasLayouts = snap.templates && Object.keys(snap.templates).length > 0;
       const hasCustomSyms = snap.customSymbols && Object.keys(snap.customSymbols).length > 0;
       const hasTwelveKey = typeof snap.twelveDataKey === 'string' && snap.twelveDataKey.trim().length > 0;
-      return Boolean(hasDrawings || hasToolTpls || hasLayouts || hasCustomSyms || hasTwelveKey);
+      const hasMt5 = Boolean(snap.mt5 && (snap.mt5.login || snap.mt5.connected));
+      const hasMultiWl = Boolean(
+        snap.multiWatchlists &&
+        Array.isArray(snap.multiWatchlists.lists) &&
+        (snap.multiWatchlists.lists.length > 1 ||
+          (snap.multiWatchlists.lists[0]?.name && snap.multiWatchlists.lists[0].name !== 'Watchlist'))
+      );
+      return Boolean(hasDrawings || hasToolTpls || hasLayouts || hasCustomSyms || hasTwelveKey || hasMt5 || hasMultiWl);
     },
 
     async signInWithVerifiedUser(firebaseUser) {
@@ -493,20 +603,31 @@
         try {
           const docRef = fbDb.collection('supercharts_workspaces').doc(this.getDocId(email));
           const docSnap = await docRef.get();
-          if (docSnap.exists) cloudSnap = docSnap.data();
+          if (docSnap.exists) {
+            const data = docSnap.data();
+            if (String(data?.email || '').trim().toLowerCase() === email) {
+              cloudSnap = data;
+            }
+          }
         } catch (_) {}
       }
 
       if (!cloudSnap) {
         try {
           const raw = localStorage.getItem(this.getLocalVaultKey(email));
-          if (raw) cloudSnap = JSON.parse(raw);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (String(parsed?.email || '').trim().toLowerCase() === email) {
+              cloudSnap = parsed;
+            }
+          }
         } catch (_) {}
       }
 
-      if (this.hasMeaningfulData(cloudSnap)) {
+      if (cloudSnap && this.hasMeaningfulData(cloudSnap)) {
         TVStore.importWorkspaceSnapshot(cloudSnap);
       } else {
+        TVStore.resetToFreshAccountState(false);
         await this.pushNow();
       }
       window.TVUI?.updateSyncStatusUI?.('BASIC');
@@ -529,8 +650,20 @@
     },
 
     signOut() {
-      if (fbAuth) { try { fbAuth.signOut(); } catch (_) {} }
+      if (this.syncTimer) {
+        clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
+      const prevEmail = String(TVStore.currentUser?.email || '').trim().toLowerCase();
+      if (prevEmail) {
+        try {
+          const payload = Object.assign({ email: prevEmail, uid: TVStore.currentUser.uid || '', syncMode: 'BASIC' }, TVStore.exportWorkspaceSnapshot());
+          localStorage.setItem(this.getLocalVaultKey(prevEmail), JSON.stringify(payload));
+        } catch (_) {}
+      }
       TVStore.currentUser = null;
+      TVStore.resetToFreshAccountState(false);
+      if (fbAuth) { try { fbAuth.signOut(); } catch (_) {} }
     }
   };
 
@@ -682,7 +815,7 @@
       if (meta.cat === 'Crypto') return false;
 
       const d = new Date(Number(tsSec) * 1000);
-      const utcDay = d.getUTCDay();   // 0 = Sun, 5 = Fri, 6 = Sat
+      const utcDay = d.getUTCDay();
       const utcHour = d.getUTCHours();
       const step = Math.max(60, Number(tfSec) || 60);
 
