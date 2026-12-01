@@ -281,6 +281,14 @@ body.zen-fullscreen .tv-bottom-nav {
 body.zen-fullscreen .fs-unified-pill {
   display: inline-flex !important;
 }
+body.zen-fullscreen .tool-place-banner {
+  top: 8px;
+  left: 10px;
+  right: auto;
+  max-width: calc(100% - 20px);
+  border: 1px solid var(--border-col);
+  border-radius: 8px;
+}
 
 .fs-unified-pill {
   position: fixed;
@@ -478,9 +486,13 @@ body.zen-fullscreen .fs-unified-pill {
 .tv-btn.icon-only { width: 28px; height: 28px; padding: 0; flex-shrink: 0; }
 .tv-btn svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.65; flex-shrink: 0; }
 
-/* ================= TRADINGVIEW TOP TOOL PLACEMENT BANNER ================= */
+/* ================= FLOATING TOOL PLACEMENT BANNER (NO CHART SHIFT) ================= */
 .tool-place-banner {
-  height: 36px;
+  position: absolute;
+  top: 38px;
+  left: 0;
+  right: 0;
+  height: 34px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border-col);
   display: flex;
@@ -488,8 +500,8 @@ body.zen-fullscreen .fs-unified-pill {
   justify-content: space-between;
   padding: 0 10px;
   gap: 8px;
-  flex-shrink: 0;
-  z-index: 28;
+  z-index: 35;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
 }
 .tpb-badge {
   background: var(--bg-elevated);
@@ -1557,7 +1569,6 @@ body.zen-fullscreen .fs-unified-pill {
   gap: 12px;
 }
 
-/* API Key banner card inside Menu */
 #menuTwelveDataApiRow {
   margin: 0 !important;
   padding: 13px 14px !important;
@@ -1571,7 +1582,6 @@ body.zen-fullscreen .fs-unified-pill {
   background: var(--hover-fill) !important;
 }
 
-/* Profile Card */
 .tv-profile-card {
   background: var(--bg-card);
   border: 1px solid var(--border-col);
@@ -1653,7 +1663,6 @@ body.zen-fullscreen .fs-unified-pill {
 .tv-stat strong { display: block; font-size: 16px; font-weight: 800; color: var(--text-primary); }
 .tv-stat span { font-size: 11px; color: var(--text-muted); margin-top: 2px; display: block; }
 
-/* Dual Action Cards */
 .tv-dual-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 0; }
 .tv-mini-card {
   background: var(--bg-card);
@@ -1685,7 +1694,6 @@ body.zen-fullscreen .fs-unified-pill {
 .tv-mini-card strong { display: block; font-size: 14px; font-weight: 700; margin-bottom: 3px; }
 .tv-mini-card p { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
 
-/* Grouped List Containers (Menu & Settings) */
 .tv-menu-list {
   background: var(--bg-card);
   border: 1px solid var(--border-col);
@@ -1719,7 +1727,6 @@ body.zen-fullscreen .fs-unified-pill {
 .tv-row-left { display: flex; align-items: center; gap: 12px; }
 .tv-row-right { color: var(--text-muted); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
 
-/* Sign Out & Delete Account Card Buttons */
 .tv-signout-row {
   width: 100%;
   background: rgba(242, 54, 69, 0.09);
@@ -1741,7 +1748,6 @@ body.zen-fullscreen .fs-unified-pill {
   transform: scale(0.99);
 }
 
-/* Settings Header */
 .tv-settings-header {
   padding: 12px 14px;
   background: var(--bg-main);
@@ -1770,7 +1776,6 @@ body.zen-fullscreen .fs-unified-pill {
 }
 .tv-settings-header h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
 
-/* Candles Color Card inside Settings */
 #candleColorsSettingCard {
   margin: 0 !important;
   padding: 14px 15px !important;
@@ -1780,7 +1785,6 @@ body.zen-fullscreen .fs-unified-pill {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
 }
 
-/* Theme Picker Cards */
 .theme-cards-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding-top: 12px; }
 .theme-preview-card {
   background: transparent;
@@ -1829,7 +1833,6 @@ body.zen-fullscreen .fs-unified-pill {
 }
 .tm-label { font-size: 15px; font-weight: 500; }
 
-/* Toggle Switch */
 .tv-toggle { position: relative; display: inline-block; width: 44px; height: 24px; flex-shrink: 0; }
 .tv-toggle input { opacity: 0; width: 0; height: 0; }
 .tv-toggle-slider {
