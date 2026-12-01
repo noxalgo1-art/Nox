@@ -1,6 +1,7 @@
 /* ============================================================================
    CHART.JS — TradingView Lightweight Charts Engine + No Attribution Logo +
               Zero-Shift Tool Placement + Instant Zero-Lag Zoom Sync +
+              Smooth Free-Drag Move (Aage-Piche & Upar-Neeche) +
               India Time (IST UTC+5:30) + Official OHLC Candle Sync +
               Instant Alert Line Registration & Candle Hit Check + Tap-Only
               Price Badge on Alert Lines + Unlimited Left-Scroll History
@@ -915,22 +916,23 @@
         const lastBar = this.bars[lastIdx];
 
         if (rawTime > lastBar.time) {
-          const extraBars = Math.round((rawTime - lastBar.time) / stepSec);
+          const extraBars = (rawTime - lastBar.time) / stepSec;
           const lx = ts.logicalToCoordinate(lastIdx + extraBars);
           if (lx !== null && isFinite(lx)) sx = lx;
         } else if (rawTime < firstBar.time) {
-          const pastBars = Math.round((rawTime - firstBar.time) / stepSec);
+          const pastBars = (rawTime - firstBar.time) / stepSec;
           const lx = ts.logicalToCoordinate(pastBars);
           if (lx !== null && isFinite(lx)) sx = lx;
         } else {
           const idx = this.findNearestBarIndex(rawTime);
           const bar = this.bars[idx];
-          const px = ts.timeToCoordinate(bar.time);
-          if (px !== null && isFinite(px)) {
-            sx = px;
+          const barOffset = (rawTime - bar.time) / stepSec;
+          const lx = ts.logicalToCoordinate(idx + barOffset);
+          if (lx !== null && isFinite(lx)) {
+            sx = lx;
           } else {
-            const lx = ts.logicalToCoordinate(idx);
-            if (lx !== null && isFinite(lx)) sx = lx;
+            const px = ts.timeToCoordinate(bar.time);
+            if (px !== null && isFinite(px)) sx = px;
           }
         }
       }
@@ -1901,11 +1903,58 @@
       if (!this.canvas || !this.el) return;
       let mode = null;
       let lastX = 0, lastY = 0;
+      let dragStartX = 0, dragStartY = 0;
       let movedDist = 0;
       let activeHandleIdx = null;
       let anchoredObj = null;
       let awaitingSecondTap = false;
       let gestureStartArray = null;
+      let moveSnapshot = null;
+      let moveStartLogical = null;
+
+      const timeToLogicalFloat = (tVal) => {
+        if (!this.bars.length || tVal == null) return null;
+        const stepSec = this.getCurrentCandleSpanSec();
+        const lastIdx = this.bars.length - 1;
+        const firstBar = this.bars[0];
+        const lastBar = this.bars[lastIdx];
+        const numT = Number(tVal);
+        if (numT >= lastBar.time) {
+          return lastIdx + (numT - lastBar.time) / stepSec;
+        }
+        if (numT <= firstBar.time) {
+          return (numT - firstBar.time) / stepSec;
+        }
+        const idx = this.findNearestBarIndex(numT);
+        return idx + (numT - this.bars[idx].time) / stepSec;
+      };
+
+      const logicalFloatToTime = (logVal) => {
+        if (!this.bars.length || logVal == null || !isFinite(logVal)) return null;
+        const stepSec = this.getCurrentCandleSpanSec();
+        const lastIdx = this.bars.length - 1;
+        const firstBar = this.bars[0];
+        const lastBar = this.bars[lastIdx];
+        if (logVal >= lastIdx) {
+          return Math.round(lastBar.time + (logVal - lastIdx) * stepSec);
+        }
+        if (logVal <= 0) {
+          return Math.round(firstBar.time + logVal * stepSec);
+        }
+        const baseIdx = Math.max(0, Math.min(lastIdx - 1, Math.floor(logVal)));
+        const frac = logVal - baseIdx;
+        const span = Math.max(60, this.bars[baseIdx + 1].time - this.bars[baseIdx].time);
+        return Math.round(this.bars[baseIdx].time + frac * span);
+      };
+
+      const shiftPriceByScreenDelta = (basePrice, baseSy, totalDy) => {
+        if (basePrice == null || !isFinite(basePrice) || !this.mainSeries) return basePrice;
+        const py = this.mainSeries.priceToCoordinate(basePrice);
+        const startSy = (py !== null && isFinite(py)) ? py : baseSy;
+        const nextP = this.mainSeries.coordinateToPrice(startSy + totalDy);
+        if (nextP !== null && isFinite(nextP)) return Number(nextP);
+        return basePrice;
+      };
 
       const updatePlacementBanner = (stepNum, msg) => {
         const banner = document.getElementById('toolPlaceBanner');
@@ -1937,6 +1986,8 @@
         anchoredObj = null;
         awaitingSecondTap = false;
         gestureStartArray = null;
+        moveSnapshot = null;
+        moveStartLogical = null;
         this.draftDrawing = null;
         this.crosshairPos = null;
         this.placementStep = 0;
@@ -2112,6 +2163,8 @@
 
         lastX = sx;
         lastY = sy;
+        dragStartX = sx;
+        dragStartY = sy;
         movedDist = 0;
 
         const tool = TVStore.activeTool;
@@ -2174,6 +2227,10 @@
           window.TVUI?.updateObjectEditBar?.();
           if (!hit.drawing.locked) {
             gestureStartArray = JSON.parse(JSON.stringify(this.drawings));
+            moveSnapshot = JSON.parse(JSON.stringify(hit.drawing));
+            const ts = this.chart?.timeScale();
+            const lStart = ts?.coordinateToLogical?.(dragStartX);
+            moveStartLogical = (lStart !== null && isFinite(lStart)) ? Number(lStart) : null;
             if (hit.handleIdx !== null) {
               mode = 'handle';
               activeHandleIdx = hit.handleIdx;
@@ -2193,6 +2250,8 @@
         if (!mode) return;
         const dx = sx - lastX;
         const dy = sy - lastY;
+        const totalDx = sx - dragStartX;
+        const totalDy = sy - dragStartY;
         lastX = sx;
         lastY = sy;
         movedDist += Math.hypot(dx, dy);
@@ -2227,23 +2286,54 @@
           this.draftDrawing.t2 = anc.time;
           this.draftDrawing.fb2 = anc.futureBars;
           this._renderOverlay();
-        } else if (mode === 'move' && this.selectedDrawingId) {
+        } else if (mode === 'move' && this.selectedDrawingId && moveSnapshot) {
           const d = this.drawings.find(x => x.id === this.selectedDrawingId);
           if (d) {
-            const ptsPx = this.getDrawingPointsPx(d);
-            const a1 = this.screenToAnchor(ptsPx.x1 + dx, ptsPx.y1 + dy);
-            const a2 = this.screenToAnchor(ptsPx.x2 + dx, ptsPx.y2 + dy);
-            const a3 = this.screenToAnchor(ptsPx.x2 + dx, ptsPx.y3 + dy);
-            d.baseTf = a1.baseTf;
-            d.x1 = a1.nx; d.y1 = a1.ny; d.p1 = a1.price; d.t1 = a1.time; d.fb1 = a1.futureBars;
-            d.x2 = a2.nx; d.y2 = a2.ny; d.p2 = a2.price; d.t2 = a2.time; d.fb2 = a2.futureBars;
-            d.y3 = a3.ny; d.p3 = a3.price;
+            const { w: W, h: H } = this.getPaneDimensions();
+            const ts = this.chart?.timeScale();
+            const lCur = ts?.coordinateToLogical?.(sx);
+            let logicalDelta = 0;
+            if (moveStartLogical !== null && lCur !== null && isFinite(lCur)) {
+              logicalDelta = Number(lCur) - moveStartLogical;
+            } else {
+              const barSpacing = Math.max(2, Number(ts?.options?.barSpacing) || 7);
+              logicalDelta = totalDx / barSpacing;
+            }
+
+            const shiftPt = (origX, origY, origP, origT, origFb) => {
+              const nextP = shiftPriceByScreenDelta(origP, (origY ?? 0.5) * H, totalDy);
+              let nextT = origT;
+              const baseLog = origT != null
+                ? timeToLogicalFloat(origT)
+                : (this.bars.length ? (this.bars.length - 1 + (origFb || 0)) : null);
+              if (baseLog !== null && isFinite(baseLog)) {
+                nextT = logicalFloatToTime(baseLog + logicalDelta);
+              }
+              const nextNx = ((origX ?? 0.5) * W + totalDx) / Math.max(1, W);
+              const nextNy = ((origY ?? 0.5) * H + totalDy) / Math.max(1, H);
+              const nextFb = (origFb || 0) + logicalDelta;
+              return { nx: nextNx, ny: nextNy, price: nextP, time: nextT, fb: nextFb };
+            };
+
+            const s1 = shiftPt(moveSnapshot.x1, moveSnapshot.y1, moveSnapshot.p1, moveSnapshot.t1, moveSnapshot.fb1);
+            d.x1 = s1.nx; d.y1 = s1.ny; d.p1 = s1.price; d.t1 = s1.time; d.fb1 = s1.fb;
+
+            if (moveSnapshot.p2 != null || moveSnapshot.t2 != null || moveSnapshot.x2 != null) {
+              const s2 = shiftPt(moveSnapshot.x2, moveSnapshot.y2, moveSnapshot.p2, moveSnapshot.t2, moveSnapshot.fb2);
+              d.x2 = s2.nx; d.y2 = s2.ny; d.p2 = s2.price; d.t2 = s2.time; d.fb2 = s2.fb;
+            }
+
+            if (moveSnapshot.p3 != null || moveSnapshot.y3 != null) {
+              const s3 = shiftPt(moveSnapshot.x2, moveSnapshot.y3, moveSnapshot.p3, moveSnapshot.t2, moveSnapshot.fb2);
+              d.y3 = s3.ny; d.p3 = s3.price;
+            }
+
             if (d.isPriceAlert) d.alertTriggered = false;
-            if (d.pts) {
-              d.pts = d.pts.map(pt => {
-                const curPx = this.anchorToScreen({ nx: pt.x, ny: pt.y, price: pt.p, time: pt.t, futureBars: pt.fb, baseTf: d.baseTf });
-                const moved = this.screenToAnchor((curPx.x ?? sx) + dx, curPx.y + dy);
-                return { x: moved.nx, y: moved.ny, p: moved.price, t: moved.time, fb: moved.futureBars };
+
+            if (Array.isArray(moveSnapshot.pts)) {
+              d.pts = moveSnapshot.pts.map(pt => {
+                const sp = shiftPt(pt.x, pt.y, pt.p, pt.t, pt.fb);
+                return { x: sp.nx, y: sp.ny, p: sp.price, t: sp.time, fb: sp.fb };
               });
             }
             this._renderOverlay();
@@ -2276,11 +2366,13 @@
           const done = this.draftDrawing;
           finalizeDrawing(done);
         } else if (mode === 'move' || mode === 'handle') {
-          if (movedDist >= 4 && gestureStartArray) {
+          if (movedDist >= 3 && gestureStartArray) {
             TVHistory.saveBefore(this, gestureStartArray);
             this.saveDrawings();
           }
           gestureStartArray = null;
+          moveSnapshot = null;
+          moveStartLogical = null;
         }
         mode = null;
         activeHandleIdx = null;
