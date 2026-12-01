@@ -1757,3 +1757,6 @@ table.tv-table th { text-align: left; color: var(--text-muted); padding: 5px; bo
 table.tv-table td { padding: 6px 5px; border-bottom: 1px solid var(--border-col); }
 
 .toast-pill { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); background: var(--tv-blue); color: #fff; padding: 5px 12px; border-radius: 5px; font-size: 11px; font-weight: 600; z-index: 190; display: none; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+#tv-attr-logo {
+  display: none !important;
+}
