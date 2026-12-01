@@ -1,16 +1,60 @@
 /* ============================================================================
-   CHART.JS — TradingView Lightweight Charts Engine + Instant Alert Line
-              Registration & Candle Hit Check + Tap-Only Price Badge on
-              Horizontal Lines + Unlimited Left-Scroll History Pagination +
-              Zero Weekend/Flat Candle Guard + Exact Candle-Center Time Lock
-              Across All Timeframes + Instant Zero-Lag Scroll/Zoom Sync +
-              Accurate Tool Visibility Rules + Zoom-Scaled Text (Sizes 6 & 8)
+   CHART.JS — TradingView Lightweight Charts Engine + India Time (IST UTC+5:30)
+              + Official OHLC Candle Sync + Instant Alert Line Registration &
+              Candle Hit Check + Tap-Only Price Badge on Alert Lines +
+              Unlimited Left-Scroll History Pagination + Zero Weekend/Flat
+              Candle Guard + Exact Candle-Center Time Lock Across All
+              Timeframes + Zoom-Scaled Text (Sizes 6 & 8)
    ============================================================================ */
 
 (function () {
   'use strict';
 
   const { TVStore, IndicatorsMath, DataFeed, distToSegment } = window;
+
+  const IST_OFFSET_SEC = 19800; // UTC + 5:30 (India Standard Time)
+  const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function toISTParts(time) {
+    if (time && typeof time === 'object' && 'year' in time) {
+      return {
+        year: time.year,
+        monthIdx: Math.max(0, (time.month || 1) - 1),
+        day: time.day || 1,
+        hours: 0,
+        minutes: 0,
+        seconds: 0
+      };
+    }
+    const d = new Date((Number(time) + IST_OFFSET_SEC) * 1000);
+    return {
+      year: d.getUTCFullYear(),
+      monthIdx: d.getUTCMonth(),
+      day: d.getUTCDate(),
+      hours: d.getUTCHours(),
+      minutes: d.getUTCMinutes(),
+      seconds: d.getUTCSeconds()
+    };
+  }
+
+  function formatISTTickMark(time, tickMarkType) {
+    const p = toISTParts(time);
+    if (tickMarkType === 0) return String(p.year);
+    if (tickMarkType === 1) return MONTHS_SHORT[p.monthIdx] || '';
+    if (tickMarkType === 2) return `${p.day} ${MONTHS_SHORT[p.monthIdx] || ''}`;
+    if (tickMarkType === 4) return `${pad2(p.hours)}:${pad2(p.minutes)}:${pad2(p.seconds)}`;
+    return `${pad2(p.hours)}:${pad2(p.minutes)}`;
+  }
+
+  function formatISTCrosshairTime(time) {
+    const p = toISTParts(time);
+    const yr = String(p.year).slice(-2);
+    return `${pad2(p.day)} ${MONTHS_SHORT[p.monthIdx] || ''} '${yr}  ${pad2(p.hours)}:${pad2(p.minutes)}`;
+  }
 
   const SINGLE_PT_TOOLS = new Set([
     'hline', 'vline', 'crossline', 'hray', 'text', 'callout', 'pricelabel', 'arrowup', 'arrowdown', 'flag'
@@ -127,10 +171,23 @@
     const hrs = Math.floor(rem / 3600);
     const mins = Math.floor((rem % 3600) / 60);
     const secs = rem % 60;
-    const pad = (n) => String(n).padStart(2, '0');
 
-    if (hrs > 0) return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
-    return `${pad(mins)}:${pad(secs)}`;
+    if (hrs > 0) return `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`;
+    return `${pad2(mins)}:${pad2(secs)}`;
+  }
+
+  function resolveAlignedCandleTime(lastBarTimeSec, tfSec, nowSec = Math.floor(Date.now() / 1000)) {
+    const step = Math.max(60, Number(tfSec) || 60);
+    const prevTime = Number(lastBarTimeSec);
+    if (!isFinite(prevTime) || prevTime <= 0) {
+      return nowSec - (nowSec % step);
+    }
+    const nextExpected = prevTime + step;
+    if (nowSec >= nextExpected) {
+      const missedSteps = Math.floor((nowSec - prevTime) / step);
+      return prevTime + missedSteps * step;
+    }
+    return prevTime;
   }
 
   function x1Fallback(pane, d) {
@@ -178,6 +235,8 @@
       this._rafScheduled = false;
       this._loadingMoreHistory = false;
       this._noMoreHistory = false;
+      this._syncingLatest = false;
+      this._lastLatestSyncMs = 0;
 
       this.reqId = 0;
       this.cleanups = [];
@@ -200,6 +259,36 @@
       return Math.max(minPx, Math.min(maxPx, Number(raw.toFixed(1))));
     }
 
+    async syncLatestOfficialBars() {
+      if (this.replayActive || this._syncingLatest || !this.bars.length) return;
+      if (DataFeed.isSymbolMarketClosed(this.sym)) return;
+      const meta = TVStore.getSymMeta(this.sym);
+      const minGapMs = meta.cat === 'Crypto' ? 15000 : 45000;
+      const now = Date.now();
+      if (now - this._lastLatestSyncMs < minGapMs) return;
+
+      this._syncingLatest = true;
+      this._lastLatestSyncMs = now;
+      const rId = this.reqId;
+
+      try {
+        const latest = typeof DataFeed.loadLatestBars === 'function'
+          ? await DataFeed.loadLatestBars(this.sym, this.tf, 6)
+          : [];
+        if (rId !== this.reqId || !Array.isArray(latest) || !latest.length) return;
+
+        const merged = DataFeed.sanitizeBars([...this.bars, ...latest], this.sym, this.tf);
+        if (merged.length) {
+          this.fullBars = merged;
+          this.bars = [...merged];
+          this.pushBarsToSeries();
+        }
+      } catch (_) {
+      } finally {
+        this._syncingLatest = false;
+      }
+    }
+
     startAlwaysRunningClock() {
       const clockId = setInterval(() => {
         if (!this.el || this.el.classList.contains('hidden')) return;
@@ -207,8 +296,8 @@
         if (!this.replayActive && this.bars.length && this.mainSeries && !DataFeed.isSymbolMarketClosed(this.sym)) {
           const step = Math.max(60, Number(this.tf) || 60);
           const nowSec = Math.floor(Date.now() / 1000);
-          const bucket = nowSec - (nowSec % step);
           const lastBar = this.bars[this.bars.length - 1];
+          const bucket = resolveAlignedCandleTime(lastBar.time, step, nowSec);
 
           if (bucket > lastBar.time && !DataFeed.isWeekendTimestamp(bucket, this.sym, step)) {
             const openPx = lastBar.close;
@@ -229,6 +318,10 @@
             } else {
               this.mainSeries.update(newBar);
             }
+            const rId = this.reqId;
+            setTimeout(() => {
+              if (rId === this.reqId) this.syncLatestOfficialBars();
+            }, 2500);
           }
         }
 
@@ -275,10 +368,15 @@
       this.chart = window.LightweightCharts.createChart(this.hostEl, {
         width: w,
         height: h,
+        localization: {
+          locale: 'en-IN',
+          timeFormatter: formatISTCrosshairTime
+        },
         layout: {
           background: { type: 'solid', color: isLight ? '#FFFFFF' : '#000000' },
           textColor: '#787B86',
-          fontSize: 11
+          fontSize: 11,
+          attributionLogo: false
         },
         grid: {
           vertLines: { color: gridCol },
@@ -307,7 +405,8 @@
           timeVisible: true,
           secondsVisible: false,
           barSpacing: 7,
-          rightOffset: 14
+          rightOffset: 14,
+          tickMarkFormatter: formatISTTickMark
         },
         handleScroll: {
           mouseWheel: true,
@@ -1432,7 +1531,6 @@
 
       if (d.type === 'hline') {
         ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(W, y1); ctx.stroke();
-        // Tap-only text/price badge on Notification / Price Alert horizontal line
         if (isAlertLine && isSelected) {
           ctx.setLineDash([]);
           const fs = this.getScaledFontSize(d.fontSize || 10, 6, 22);
@@ -2139,7 +2237,7 @@
             if (d.pts?.length && d.type !== 'brush' && d.type !== 'highlighter' && d.pts[activeHandleIdx]) {
               d.pts[activeHandleIdx] = { x: anc.nx, y: anc.ny, p: anc.price, t: anc.time, fb: anc.futureBars };
             } else if (activeHandleIdx === 0) {
-              d.x1 = anc.nx; d.y1 = anc.ny; d.p1 = anc.price; d.t1 = anc.time; d.fb1 = anc.futureBars;
+              d.x1 = anc.nx; d.y1 = a1.ny; d.p1 = anc.price; d.t1 = anc.time; d.fb1 = anc.futureBars;
               if (d.isPriceAlert) d.alertTriggered = false;
             } else if (activeHandleIdx === 1) {
               d.x2 = anc.nx; d.y2 = anc.ny; d.p2 = anc.price; d.t2 = anc.time; d.fb2 = anc.futureBars;
@@ -2288,8 +2386,8 @@
       if (this.bars.length && this.mainSeries) {
         const step = Math.max(60, Number(this.tf) || 60);
         const nowSec = Math.floor(Date.now() / 1000);
-        const bucket = nowSec - (nowSec % step);
         const lastBar = this.bars[this.bars.length - 1];
+        const bucket = resolveAlignedCandleTime(lastBar.time, step, nowSec);
 
         if (bucket > lastBar.time) {
           if (!DataFeed.isWeekendTimestamp(bucket, this.sym, step)) {
@@ -2310,6 +2408,10 @@
             } else {
               this.mainSeries.update(newBar);
             }
+            const rId = this.reqId;
+            setTimeout(() => {
+              if (rId === this.reqId) this.syncLatestOfficialBars();
+            }, 2500);
           }
         } else {
           lastBar.close = px;
@@ -2321,7 +2423,7 @@
           if ((this.chartStyle || 'candles') === 'heikin') {
             this.pushBarsToSeries();
           } else if (['line', 'area', 'baseline'].includes(this.chartStyle)) {
-            this.mainSeries.update({ time: lastBar.time, value: newBar.close });
+            this.mainSeries.update({ time: lastBar.time, value: lastBar.close });
           } else {
             this.mainSeries.update(lastBar);
           }
@@ -2352,6 +2454,8 @@
       if (this.replayActive) this.exitReplayMode();
       this._loadingMoreHistory = false;
       this._noMoreHistory = false;
+      this._syncingLatest = false;
+      this._lastLatestSyncMs = Date.now();
       const rId = this.reqId;
 
       if (!preserveDrawings) {
