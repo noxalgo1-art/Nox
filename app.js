@@ -1,12 +1,11 @@
 /* ============================================================================
-   APP.JS — Supercharts Controller, Guest Mode + Verified Gmail & Google Sign-In
-            (Popup + Redirect Fallback), Side-by-Side Drawings & Notifications
-            Tab (Instant Price Alert Line Registration, Candle Hit/Touch Trigger
-            With Sound & Alert Log, Tap-Only Price Tag on Alert Lines),
-            Attractive About Page With Sunil Singh Signature, Twelve Data API
-            Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable Wheel
-            Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme Sync,
-            Font Sizes 6 & 8, Color Palette OK Lock & Multi-Watchlist
+   APP.JS — Supercharts Controller, Guest Mode + Verified Gmail & Google Sign-In,
+            All-Chart & Background Price Alerts (Auto-Remove on Hit + Native
+            Mobile Notifications), 35314.png Brand Logo, Side-by-Side Drawings &
+            Notifications Tab, About Page With Sunil Singh Signature, Twelve Data
+            API Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable
+            Wheel Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme
+            Sync, Font Sizes 6 & 8, Color Palette OK Lock & Multi-Watchlist
    ============================================================================ */
 
 (function () {
@@ -32,6 +31,7 @@
   const DELETED_TPL_KEY = 'tvfb_deleted_tool_templates_v1';
   const MULTI_WL_STORAGE_KEY = 'tvfb_multi_watchlists_v1';
   const ALERT_LOGS_KEY = 'tvfb_triggered_alert_logs_v1';
+  const PUSH_NOTIF_PREF_KEY = 'tvfb_push_notif_enabled_v1';
 
   let appBooted = false;
   let authMode = 'login';
@@ -43,7 +43,7 @@
   window.__TV_PENDING_ALERT_MODE = false;
 
   function applyNoxAlgoMonogramLogo() {
-    const logoSrc = './noxalgo-logo.png';
+    const logoSrc = './35314.png';
     ['#splashScreen', '#authScreen'].forEach((sel) => {
       const root = document.querySelector(sel);
       if (!root) return;
@@ -232,6 +232,7 @@
     syncActiveWatchlistToStore();
     TVStore.saveResumeState(navOverride);
     TVStore.saveMT5();
+    syncActiveAlertsToAndroidBackground(false);
   }
 
   function hapticTick(ms = 14) {
@@ -268,7 +269,10 @@
 
   document.addEventListener('visibilitychange', () => {
     persistWorkspaceNow();
-    if (!document.hidden && appBooted) {
+    if (document.hidden) {
+      syncActiveAlertsToAndroidBackground(true);
+    } else if (appBooted) {
+      syncFromBackgroundAlerts();
       panes.forEach(p => {
         if (!p.el.classList.contains('hidden')) {
           p.resize();
@@ -278,8 +282,14 @@
     }
   });
 
-  window.addEventListener('pagehide', () => persistWorkspaceNow());
-  window.addEventListener('beforeunload', () => persistWorkspaceNow());
+  window.addEventListener('pagehide', () => {
+    syncActiveAlertsToAndroidBackground(true);
+    persistWorkspaceNow();
+  });
+  window.addEventListener('beforeunload', () => {
+    syncActiveAlertsToAndroidBackground(true);
+    persistWorkspaceNow();
+  });
 
   const toastEl = document.getElementById('toastPill');
   let toastTimer = null;
@@ -343,6 +353,7 @@
     document.getElementById('appShell')?.classList.remove('hidden');
     updateSyncStatusUI(badgeLabel);
     updateMT5StatusBadges();
+    requestMobileNotificationPermission();
 
     if (!appBooted) {
       appBooted = true;
@@ -373,6 +384,9 @@
         });
       }, 40);
     }
+
+    syncFromBackgroundAlerts();
+    syncActiveAlertsToAndroidBackground(true);
   }
 
   async function unlockVerifiedWorkspace(firebaseUser) {
@@ -609,8 +623,73 @@
   }
 
   /* --------------------------------------------------------------------------
-     PRICE ALERT / NOTIFICATION ENGINE (HORIZONTAL LINE TOUCH / HIT TRIGGER)
+     PRICE ALERT / NOTIFICATION ENGINE (ALL CHARTS + AUTO-REMOVE ON HIT +
+     NATIVE MOBILE NOTIFICATIONS + BACKGROUND SERVICE SYNC)
      -------------------------------------------------------------------------- */
+  function isPushNotifEnabled() {
+    try {
+      const saved = localStorage.getItem(PUSH_NOTIF_PREF_KEY);
+      if (saved === '0') return false;
+    } catch (_) {}
+    const chk = document.getElementById('pushNotifToggle');
+    return chk ? !!chk.checked : true;
+  }
+
+  function requestMobileNotificationPermission() {
+    try {
+      if (window.NoxAndroid && typeof window.NoxAndroid.requestNotificationPermission === 'function') {
+        window.NoxAndroid.requestNotificationPermission();
+      }
+    } catch (_) {}
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  function dispatchMobileNotification(title, body) {
+    if (!isPushNotifEnabled()) return;
+    let sentNative = false;
+    try {
+      if (window.NoxAndroid && typeof window.NoxAndroid.showNotification === 'function') {
+        window.NoxAndroid.showNotification(String(title || 'NoxAlgo Alert'), String(body || 'Price alert triggered'));
+        sentNative = true;
+      }
+    } catch (_) {}
+
+    if (!sentNative) {
+      try {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          new Notification(String(title || 'NoxAlgo Alert'), {
+            body: String(body || 'Price alert triggered'),
+            icon: './35314.png'
+          });
+        }
+      } catch (_) {}
+    }
+  }
+
+  const pushNotifToggleEl = document.getElementById('pushNotifToggle');
+  if (pushNotifToggleEl) {
+    try {
+      const savedPref = localStorage.getItem(PUSH_NOTIF_PREF_KEY);
+      if (savedPref === '0') pushNotifToggleEl.checked = false;
+    } catch (_) {}
+    pushNotifToggleEl.onchange = (e) => {
+      const on = !!e.target.checked;
+      try { localStorage.setItem(PUSH_NOTIF_PREF_KEY, on ? '1' : '0'); } catch (_) {}
+      if (on) {
+        requestMobileNotificationPermission();
+        syncActiveAlertsToAndroidBackground(true);
+        showToast('Mobile alert notifications ON');
+      } else {
+        syncActiveAlertsToAndroidBackground(true);
+        showToast('Mobile alert notifications OFF');
+      }
+    };
+  }
+
   function loadAlertLogs() {
     try {
       const arr = JSON.parse(localStorage.getItem(ALERT_LOGS_KEY) || '[]');
@@ -627,10 +706,134 @@
   }
 
   let triggeredAlertLogs = loadAlertLogs();
+  const alertLastPriceById = new Map();
+  let lastSyncedBgSignature = '';
+  let lastOffChartTdPollMs = 0;
 
   function getAlertsForPane(pane) {
     if (!pane || !Array.isArray(pane.drawings)) return [];
-    return pane.drawings.filter(d => d && d.isPriceAlert === true);
+    return pane.drawings.filter(d => d && d.isPriceAlert === true && !d.alertTriggered);
+  }
+
+  function getAllActiveAlertsAcrossCharts() {
+    const out = [];
+    const bySym = TVStore.drawingsBySym || {};
+    Object.keys(bySym).forEach(sym => {
+      const arr = bySym[sym];
+      if (!Array.isArray(arr)) return;
+      arr.forEach(d => {
+        if (d && d.isPriceAlert === true && !d.alertTriggered && d.p1 != null && isFinite(Number(d.p1))) {
+          out.push({ sym: String(sym).toUpperCase(), drawing: d });
+        }
+      });
+    });
+    return out;
+  }
+
+  function buildBackgroundAlertsPayload() {
+    if (!isPushNotifEnabled()) return [];
+    return getAllActiveAlertsAcrossCharts().map(({ sym, drawing }) => {
+      const meta = TVStore.getSymMeta(sym);
+      const isCrypto = meta.cat === 'Crypto';
+      const targetPx = Number(drawing.p1);
+      const pxStr = targetPx.toFixed(meta.prec);
+      const quotePx = TVStore.quotes[sym]?.last;
+      const paneMatch = panes.find(p => p && p.sym === sym && p.lastBid != null);
+      const knownPx = paneMatch ? Number(paneMatch.lastBid) : (quotePx != null ? Number(quotePx) : null);
+      return {
+        id: String(drawing.id),
+        sym,
+        isCrypto,
+        bSym: isCrypto ? DataFeed.getBinanceSymbol(sym) : '',
+        tdSym: !isCrypto ? DataFeed.getTwelveDataSymbol(sym) : '',
+        price: targetPx,
+        prec: meta.prec,
+        note: (drawing.text && drawing.text.trim()) ? drawing.text.trim() : `${sym} hit ${pxStr}`,
+        lastPx: isFinite(knownPx) ? knownPx : null
+      };
+    });
+  }
+
+  function syncActiveAlertsToAndroidBackground(force = false) {
+    try {
+      if (!window.NoxAndroid || typeof window.NoxAndroid.syncBackgroundAlerts !== 'function') return;
+      const payload = buildBackgroundAlertsPayload();
+      const tdKey = (TVStore.twelveDataKey || '').trim();
+      const sig = JSON.stringify(payload.map(x => [x.id, x.sym, x.price, x.note])) + '|' + tdKey;
+      if (!force && sig === lastSyncedBgSignature) return;
+      lastSyncedBgSignature = sig;
+      window.NoxAndroid.syncBackgroundAlerts(JSON.stringify(payload), tdKey);
+    } catch (_) {}
+  }
+
+  // Wrap TVStore.setDrawings so any alert line add/move/edit/delete syncs to Android background automatically
+  if (typeof TVStore.setDrawings === 'function' && !TVStore._alertHooked) {
+    const origSetDrawings = TVStore.setDrawings.bind(TVStore);
+    TVStore.setDrawings = function (sym, arr) {
+      origSetDrawings(sym, arr);
+      syncActiveAlertsToAndroidBackground(false);
+    };
+    TVStore._alertHooked = true;
+  }
+
+  function removeAlertDrawingEverywhere(sym, alertId) {
+    const cleanSym = String(sym || '').toUpperCase();
+    const storedArr = TVStore.getDrawings(cleanSym);
+    const filteredStored = storedArr.filter(d => d && d.id !== alertId);
+    if (filteredStored.length !== storedArr.length) {
+      TVStore.setDrawings(cleanSym, filteredStored);
+    }
+    alertLastPriceById.delete(alertId);
+
+    panes.forEach(p => {
+      if (!p || String(p.sym || '').toUpperCase() !== cleanSym) return;
+      const beforeLen = p.drawings.length;
+      p.drawings = p.drawings.filter(d => d && d.id !== alertId);
+      if (p.selectedDrawingId === alertId) {
+        p.selectedDrawingId = null;
+        if (p === activePane()) updateObjectEditBar();
+      }
+      if (p.drawings.length !== beforeLen) {
+        p.scheduleOverlayDraw();
+      }
+    });
+    updateMenuProfileStats();
+  }
+
+  function syncFromBackgroundAlerts() {
+    try {
+      if (!window.NoxAndroid || typeof window.NoxAndroid.consumeBackgroundTriggered !== 'function') return;
+      const raw = window.NoxAndroid.consumeBackgroundTriggered();
+      if (!raw || raw === '[]') return;
+      const items = JSON.parse(raw);
+      if (!Array.isArray(items) || !items.length) return;
+
+      let changed = false;
+      items.forEach(item => {
+        if (!item || !item.id || !item.sym) return;
+        removeAlertDrawingEverywhere(item.sym, item.id);
+        const alreadyLogged = triggeredAlertLogs.some(l => l.alertId === item.id);
+        if (!alreadyLogged) {
+          triggeredAlertLogs.unshift({
+            id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            alertId: item.id,
+            sym: String(item.sym).toUpperCase(),
+            price: String(item.price || ''),
+            note: String(item.note || `${item.sym} hit ${item.price}`),
+            timeStr: String(item.timeStr || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
+          });
+        }
+        changed = true;
+      });
+
+      if (changed) {
+        saveAlertLogs(triggeredAlertLogs);
+        syncActiveAlertsToAndroidBackground(true);
+        if (document.getElementById('notificationsManagerModal')?.classList.contains('open')) {
+          renderNotificationsManagerModal();
+        }
+      }
+    } catch (_) {}
   }
 
   function registerLatestAlertFromPane(pane) {
@@ -646,73 +849,141 @@
       if (!latest.text) latest.text = `Alert @ ${pxStr}`;
       pane.saveDrawings();
       pane.scheduleOverlayDraw();
+      requestMobileNotificationPermission();
+      syncActiveAlertsToAndroidBackground(true);
       return true;
     }
     return false;
   }
 
+  function triggerAlertNow(sym, al, targetPx) {
+    const cleanSym = String(sym).toUpperCase();
+    const meta = TVStore.getSymMeta(cleanSym);
+    const pxStr = Number(targetPx).toFixed(meta.prec);
+    const label = (al.text && al.text.trim()) ? al.text.trim() : `${cleanSym} hit ${pxStr}`;
+
+    removeAlertDrawingEverywhere(cleanSym, al.id);
+
+    triggeredAlertLogs.unshift({
+      id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      alertId: al.id,
+      sym: cleanSym,
+      price: pxStr,
+      note: label,
+      timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+    saveAlertLogs(triggeredAlertLogs);
+
+    playAlertSound();
+    hapticTick(80);
+    showToast(`🔔 Alert Hit: ${cleanSym} @ ${pxStr}`, 4200);
+    dispatchMobileNotification(`🔔 Alert Hit: ${cleanSym} @ ${pxStr}`, label);
+    syncActiveAlertsToAndroidBackground(true);
+
+    if (document.getElementById('notificationsManagerModal')?.classList.contains('open')) {
+      renderNotificationsManagerModal();
+    }
+  }
+
   function checkAndTriggerPriceAlerts() {
     if (!appBooted) return;
+
+    const allAlerts = getAllActiveAlertsAcrossCharts();
+    if (!allAlerts.length) return;
+
+    const activePaneBySym = new Map();
     panes.forEach(p => {
-      if (!p || !Array.isArray(p.drawings) || !p.drawings.length) return;
-      const alerts = getAlertsForPane(p);
-      if (!alerts.length) return;
+      if (p && !p.el.classList.contains('hidden')) {
+        activePaneBySym.set(String(p.sym || '').toUpperCase(), p);
+      }
+    });
 
-      const lastBar = p.bars && p.bars.length ? p.bars[p.bars.length - 1] : null;
-      const livePx = p.lastBid != null ? Number(p.lastBid) : (lastBar ? Number(lastBar.close) : null);
-      if (livePx == null || !isFinite(livePx)) return;
+    allAlerts.forEach(({ sym, drawing: al }) => {
+      const targetPx = Number(al.p1);
+      if (!isFinite(targetPx)) return;
 
-      const meta = TVStore.getSymMeta(p.sym);
+      const pane = activePaneBySym.get(sym);
+      const lastBar = pane && pane.bars && pane.bars.length ? pane.bars[pane.bars.length - 1] : null;
+      const livePx = pane && pane.lastBid != null
+        ? Number(pane.lastBid)
+        : (lastBar ? Number(lastBar.close) : (TVStore.quotes[sym]?.last != null ? Number(TVStore.quotes[sym].last) : null));
+
+      if (livePx == null || !isFinite(livePx) || livePx <= 0) return;
+
+      const meta = TVStore.getSymMeta(sym);
       const tol = Math.max(Math.pow(10, -meta.prec) * 2, Math.abs(livePx) * 0.00015);
-      let mutated = false;
+      const prevPx = alertLastPriceById.has(al.id) ? Number(alertLastPriceById.get(al.id)) : livePx;
+      alertLastPriceById.set(al.id, livePx);
 
-      alerts.forEach(al => {
-        if (al.alertTriggered) return;
-        const targetPx = Number(al.p1);
-        if (!isFinite(targetPx)) return;
+      const barLow = lastBar ? Math.min(Number(lastBar.low), livePx) : livePx;
+      const barHigh = lastBar ? Math.max(Number(lastBar.high), livePx) : livePx;
 
-        const barLow = lastBar ? Math.min(Number(lastBar.low), livePx) : livePx;
-        const barHigh = lastBar ? Math.max(Number(lastBar.high), livePx) : livePx;
-        const prevPx = al._lastCheckedPx != null ? Number(al._lastCheckedPx) : livePx;
-        al._lastCheckedPx = livePx;
+      const touchedRange = targetPx >= (barLow - tol) && targetPx <= (barHigh + tol);
+      const crossedTick = (prevPx <= targetPx && livePx >= targetPx) || (prevPx >= targetPx && livePx <= targetPx);
 
-        const touchedRange = targetPx >= (barLow - tol) && targetPx <= (barHigh + tol);
-        const crossedTick = (prevPx <= targetPx && livePx >= targetPx) || (prevPx >= targetPx && livePx <= targetPx);
-
-        if (touchedRange || crossedTick) {
-          al.alertTriggered = true;
-          al.triggeredAt = Date.now();
-          mutated = true;
-
-          const label = (al.text && al.text.trim()) ? al.text.trim() : `${p.sym} hit ${targetPx.toFixed(meta.prec)}`;
-          triggeredAlertLogs.unshift({
-            id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-            sym: p.sym,
-            price: targetPx.toFixed(meta.prec),
-            note: label,
-            timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-          });
-          saveAlertLogs(triggeredAlertLogs);
-
-          playAlertSound();
-          hapticTick(80);
-          showToast(`🔔 Alert Hit: ${p.sym} @ ${targetPx.toFixed(meta.prec)}`, 4200);
-        }
-      });
-
-      if (mutated) {
-        p.saveDrawings();
-        p.scheduleOverlayDraw();
-        if (document.getElementById('notificationsManagerModal')?.classList.contains('open')) {
-          renderNotificationsManagerModal();
-        }
+      if (touchedRange || crossedTick) {
+        triggerAlertNow(sym, al, targetPx);
       }
     });
   }
 
+  async function pollOffChartAlertPrices() {
+    if (!appBooted) return;
+    const allAlerts = getAllActiveAlertsAcrossCharts();
+    if (!allAlerts.length) return;
+
+    const visibleSyms = new Set(
+      panes.filter(p => p && !p.el.classList.contains('hidden')).map(p => String(p.sym || '').toUpperCase())
+    );
+    const offChartSyms = [...new Set(allAlerts.map(x => x.sym))].filter(s => !visibleSyms.has(s));
+    if (!offChartSyms.length) return;
+
+    const cryptoSyms = offChartSyms.filter(s => TVStore.getSymMeta(s).cat === 'Crypto');
+    const tdSyms = offChartSyms.filter(s => TVStore.getSymMeta(s).cat !== 'Crypto');
+
+    for (const sym of cryptoSyms) {
+      try {
+        const bSym = DataFeed.getBinanceSymbol(sym);
+        const res = await DataFeed.fetchWithTimeout(`https://api.binance.com/api/v3/ticker/price?symbol=${encodeURIComponent(bSym)}`, { cache: 'no-store' }, 3000);
+        if (!res.ok) continue;
+        const j = await res.json();
+        const px = Number(j?.price);
+        if (px > 0) {
+          TVStore.quotes[sym] = Object.assign({ open: px, high: px, low: px, prevLast: px }, TVStore.quotes[sym] || {}, { last: px });
+        }
+      } catch (_) {}
+    }
+
+    const apiKey = (TVStore.twelveDataKey || '').trim();
+    const nowMs = Date.now();
+    if (tdSyms.length && apiKey && !DataFeed.isWeekendMarketClosed() && (nowMs - lastOffChartTdPollMs >= 15000)) {
+      lastOffChartTdPollMs = nowMs;
+      try {
+        const tdPairs = tdSyms.map(s => ({ sym: s, td: DataFeed.getTwelveDataSymbol(s) }));
+        const joined = [...new Set(tdPairs.map(x => x.td))].join(',');
+        const url = `https://api.twelvedata.com/price?symbol=${encodeURIComponent(joined)}&apikey=${encodeURIComponent(apiKey)}`;
+        const res = await DataFeed.fetchWithTimeout(url, { cache: 'no-store' }, 4000);
+        if (res.ok) {
+          const json = await res.json();
+          tdPairs.forEach(({ sym, td }) => {
+            const rawPx = tdPairs.length === 1 && json?.price != null ? json.price : json?.[td]?.price;
+            const px = Number(rawPx);
+            if (px > 0) {
+              TVStore.quotes[sym] = Object.assign({ open: px, high: px, low: px, prevLast: px }, TVStore.quotes[sym] || {}, { last: px });
+            }
+          });
+        }
+      } catch (_) {}
+    }
+
+    checkAndTriggerPriceAlerts();
+  }
+
   setInterval(checkAndTriggerPriceAlerts, 600);
+  setInterval(pollOffChartAlertPrices, 5000);
 
   function startInteractiveHorizontalAlertPlacement() {
+    requestMobileNotificationPermission();
     const p = activePane();
     closeAllSheetsAndModals();
     switchBottomNav('chart', true);
@@ -775,31 +1046,29 @@
     if (!bodyEl) return;
 
     const p = activePane();
-    const meta = TVStore.getSymMeta(p.sym);
-    const activeAlerts = getAlertsForPane(p);
+    const allActive = getAllActiveAlertsAcrossCharts();
 
-    if (titleEl) titleEl.textContent = `${p.sym} Alerts (${activeAlerts.length})`;
+    if (titleEl) titleEl.textContent = `Active Alerts (${allActive.length})`;
 
     let html = `
       <div style="font-size:11px;font-weight:700;letter-spacing:0.4px;color:var(--text-muted);text-transform:uppercase;">
-        Chart Alert Lines (${p.sym})
+        All Active Chart Alerts (${allActive.length})
       </div>
     `;
 
-    if (!activeAlerts.length) {
+    if (!allActive.length) {
       html += `
         <div style="padding:16px;text-align:center;border-radius:12px;border:1px dashed var(--border-color, #262626);color:var(--text-muted);font-size:12px;">
-          No alert line on ${p.sym}.<br/>Tap <strong>+ Add Notification</strong> to place a horizontal alert line on chart.
+          No active alerts.<br/>Tap <strong>+ Add Notification</strong> to place a horizontal alert line on ${p.sym}.
         </div>
       `;
     } else {
-      html += activeAlerts.map((al, idx) => {
+      html += allActive.map(({ sym, drawing: al }, idx) => {
+        const meta = TVStore.getSymMeta(sym);
         const pxStr = al.p1 != null ? Number(al.p1).toFixed(meta.prec) : '--';
         const col = al.color || '#FF9800';
         const note = al.text || `Price Alert @ ${pxStr}`;
-        const statusBadge = al.alertTriggered
-          ? `<span style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(8,153,129,0.18);color:var(--bull);font-weight:700;">Triggered ✓</span>`
-          : `<span style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(255,152,0,0.18);color:#FF9800;font-weight:700;">Active</span>`;
+        const isOnActivePane = sym === String(p.sym || '').toUpperCase();
 
         return `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;background:var(--bg-elevated, rgba(255,255,255,0.04));border:1px solid var(--border-color, #262626);">
@@ -807,16 +1076,15 @@
               <span style="width:14px;height:14px;border-radius:4px;background:${col};flex-shrink:0;border:1px solid rgba(255,255,255,0.25);"></span>
               <div style="min-width:0;flex:1;">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <strong style="font-size:13px;" class="num">${pxStr}</strong>
-                  ${statusBadge}
+                  <strong style="font-size:13px;" class="num">${sym} · ${pxStr}</strong>
+                  <span style="font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(255,152,0,0.18);color:#FF9800;font-weight:700;">Active</span>
                 </div>
                 <div style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">#${idx + 1} · ${note}</div>
               </div>
             </div>
             <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-              ${al.alertTriggered ? `<button type="button" class="obj-btn" data-al-rearm="${al.id}" style="padding:4px 8px;font-size:11px;">Re-arm</button>` : ''}
-              <button type="button" class="obj-btn" data-al-edit="${al.id}" style="padding:4px 8px;font-size:11px;">Edit</button>
-              <button type="button" class="obj-btn" data-al-del="${al.id}" style="padding:4px 8px;font-size:11px;color:var(--bear);">✕</button>
+              ${isOnActivePane ? `<button type="button" class="obj-btn" data-al-edit="${al.id}" style="padding:4px 8px;font-size:11px;">Edit</button>` : ''}
+              <button type="button" class="obj-btn" data-al-del="${al.id}" data-al-sym="${sym}" style="padding:4px 8px;font-size:11px;color:var(--bear);">✕</button>
             </div>
           </div>
         `;
@@ -859,29 +1127,12 @@
       };
     });
 
-    bodyEl.querySelectorAll('[data-al-rearm]').forEach(btn => {
-      btn.onclick = () => {
-        const targetD = p.drawings.find(x => x.id === btn.dataset.alRearm);
-        if (!targetD) return;
-        targetD.alertTriggered = false;
-        targetD._lastCheckedPx = null;
-        p.saveDrawings();
-        p.scheduleOverlayDraw();
-        renderNotificationsManagerModal();
-        showToast('Alert re-armed');
-      };
-    });
-
     bodyEl.querySelectorAll('[data-al-del]').forEach(btn => {
       btn.onclick = () => {
         const targetId = btn.dataset.alDel;
-        const beforeArr = [...p.drawings];
-        p.drawings = p.drawings.filter(x => x.id !== targetId);
-        TVHistory?.saveBefore(p, beforeArr);
-        if (p.selectedDrawingId === targetId) p.selectedDrawingId = null;
-        p.saveDrawings();
-        updateObjectEditBar();
-        p.scheduleOverlayDraw();
+        const targetSym = btn.dataset.alSym || p.sym;
+        removeAlertDrawingEverywhere(targetSym, targetId);
+        syncActiveAlertsToAndroidBackground(true);
         renderNotificationsManagerModal();
         showToast('Alert removed');
       };
@@ -1279,6 +1530,7 @@
       }
       TVStore.setTwelveDataKey(val);
       updateTwelveDataBadge();
+      syncActiveAlertsToAndroidBackground(true);
       closeModal();
       showToast('Twelve Data API Key saved');
 
@@ -1294,6 +1546,7 @@
       if (inp) inp.value = '';
       TVStore.deleteTwelveDataKey();
       updateTwelveDataBadge();
+      syncActiveAlertsToAndroidBackground(true);
       closeModal();
       showToast('Twelve Data API Key deleted');
     });
@@ -1350,7 +1603,6 @@
   }
 
   ensureTwelveDataApiKeyMenuUI();
-
   const settingThemeRow = document.getElementById('settingThemeRow');
   if (settingThemeRow) settingThemeRow.onclick = () => { applyTheme(TVStore.theme, true, false); switchBottomNav('theme-picker'); };
   const backFromThemeBtn = document.getElementById('backFromThemeBtn');
@@ -1586,6 +1838,7 @@
       const wasGuest = !!TVStore.currentUser?.isGuest;
       persistWorkspaceNow();
       CloudSyncEngine.signOut();
+      syncActiveAlertsToAndroidBackground(true);
       document.getElementById('appShell')?.classList.add('hidden');
       document.getElementById('authScreen')?.classList.remove('hidden');
       showAuthFormStep();
@@ -1609,6 +1862,7 @@
           await user.delete();
         }
         CloudSyncEngine.signOut();
+        syncActiveAlertsToAndroidBackground(true);
         location.reload();
       } catch (_) {
         showToast('Please Sign Out and Sign In again before deleting account.');
@@ -2323,7 +2577,7 @@
     tplListContainer.addEventListener('click', (e) => {
       e.stopPropagation(); e.stopImmediatePropagation();
       const delBtn = e.target.closest('[data-del-ttpl]');
-      if (delBtn) { deleteTemplateReliable(currentTplMenuToolType, decodeURIComponent(delBtn.dataset.delTtpl)); return; }
+            if (delBtn) { deleteTemplateReliable(currentTplMenuToolType, decodeURIComponent(delBtn.dataset.delTtpl)); return; }
       const moveBtn = e.target.closest('[data-move-ttpl]');
       if (moveBtn) { if (!moveBtn.disabled) moveTemplatePosition(currentTplMenuToolType, decodeURIComponent(moveBtn.dataset.moveTtpl), Number(moveBtn.dataset.delta || 0)); return; }
       const applyTarget = e.target.closest('[data-apply-ttpl]');
@@ -3984,7 +4238,7 @@
     toast: showToast, applyTheme, updateSyncStatusUI, updateMenuProfileStats, renderFavToolbar,
     selectPane, closeAllPopovers, setActiveTool, updateObjectEditBar, updateReplayBarUI,
     openDrawingEditModal, renderWatchlist, renderIndicatorsModalList, renderTradingView,
-    registerLatestAlertFromPane, checkAndTriggerPriceAlerts
+    registerLatestAlertFromPane, checkAndTriggerPriceAlerts, syncFromBackgroundAlerts
   };
 
   const uBtn = document.getElementById('undoBtn');
