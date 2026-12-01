@@ -1,7 +1,8 @@
 /* ============================================================================
-   APP.JS — Supercharts Controller, Side-by-Side Drawings & Notifications Tab
-            (Instant Price Alert Line Registration, Candle Hit/Touch Trigger
-            With Sound & Alert Log, Tap-Only Price Tag on Horizontal Lines),
+   APP.JS — Supercharts Controller, Guest Mode + Verified Gmail & Google Sign-In
+            (Popup + Redirect Fallback), Side-by-Side Drawings & Notifications
+            Tab (Instant Price Alert Line Registration, Candle Hit/Touch Trigger
+            With Sound & Alert Log, Tap-Only Price Tag on Alert Lines),
             Attractive About Page With Sunil Singh Signature, Twelve Data API
             Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable Wheel
             Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme Sync,
@@ -335,6 +336,55 @@
     document.getElementById('authFormStep')?.classList.remove('hidden');
   }
 
+  async function finishWorkspaceBoot(badgeLabel = 'BASIC') {
+    applyAccountWatchlistsToUI();
+    hideSplashScreen();
+    document.getElementById('authScreen')?.classList.add('hidden');
+    document.getElementById('appShell')?.classList.remove('hidden');
+    updateSyncStatusUI(badgeLabel);
+    updateMT5StatusBadges();
+
+    if (!appBooted) {
+      appBooted = true;
+      const resume = TVStore.getResumeState();
+      applyTheme(TVStore.theme, true, true);
+      initUniversalMovableWidgets();
+      renderFavToolbar();
+      setGridLayout(resume.layoutGrid || '1x1', true);
+      selectPane(resume.selectedPaneIdx || 0, false);
+      panes[0].resize();
+      await panes[0].startFeed(true);
+      panes[0].resetPriceScale();
+      panes[0].chart?.timeScale()?.fitContent();
+      setTimeout(() => { panes[0].resize(); panes[0].chart?.timeScale()?.fitContent(); }, 120);
+      DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist());
+      if (resume.activeNav && resume.activeNav !== 'chart') switchBottomNav(resume.activeNav, true);
+    } else {
+      applyTheme(TVStore.theme, true, true);
+      setGridLayout(TVStore.layoutGrid || '1x1', true);
+      selectPane(TVStore.selectedPaneIdx || 0, false);
+      renderFavToolbar();
+      setTimeout(() => {
+        panes.forEach(p => {
+          if (!p.el.classList.contains('hidden')) {
+            p.resize();
+            p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
+          }
+        });
+      }, 40);
+    }
+  }
+
+  async function unlockVerifiedWorkspace(firebaseUser) {
+    try { await CloudSyncEngine.signInWithVerifiedUser(firebaseUser); } catch (_) {}
+    await finishWorkspaceBoot('BASIC');
+  }
+
+  async function unlockGuestWorkspace() {
+    try { CloudSyncEngine.signInAsGuest(); } catch (_) {}
+    await finishWorkspaceBoot('GUEST');
+  }
+
   function initFirstTimeGmailGate() {
     applyNoxAlgoMonogramLogo();
     const authScreen = document.getElementById('authScreen');
@@ -414,15 +464,63 @@
       googleBtn.onclick = async () => {
         errBox?.classList.add('hidden');
         if (!TVFirebase?.auth || !TVFirebase?.googleProvider) {
-          if (errBox) { errBox.textContent = 'Google Sign-In unavailable. Use @gmail.com above.'; errBox.classList.remove('hidden'); }
+          if (errBox) { errBox.textContent = 'Google Sign-In unavailable. Use @gmail.com above or Continue as Guest.'; errBox.classList.remove('hidden'); }
           return;
         }
-        try {
-          await TVFirebase.auth.signInWithPopup(TVFirebase.googleProvider);
-        } catch (_) {
-          if (errBox) { errBox.textContent = 'Use your @gmail.com & password above to receive a verification email.'; errBox.classList.remove('hidden'); }
-          document.getElementById('authEmail')?.focus();
+
+        if (window.location.protocol === 'file:') {
+          if (errBox) {
+            errBox.textContent = 'Google popup APK offline mode me Google security ki wajah se block hota hai. Upar apna Gmail + Password dalein ya Continue as Guest tap karein.';
+            errBox.classList.remove('hidden');
+          }
+          return;
         }
+
+        googleBtn.disabled = true;
+        try {
+          const result = await TVFirebase.auth.signInWithPopup(TVFirebase.googleProvider);
+          if (result?.user) {
+            await unlockVerifiedWorkspace(result.user);
+          }
+        } catch (err) {
+          const code = err?.code || '';
+          if (
+            code === 'auth/popup-blocked' ||
+            code === 'auth/operation-not-supported-in-this-environment' ||
+            code === 'auth/web-storage-unsupported'
+          ) {
+            try {
+              await TVFirebase.auth.signInWithRedirect(TVFirebase.googleProvider);
+              return;
+            } catch (redirErr) {
+              if (errBox) {
+                errBox.textContent = redirErr?.message || 'Google Sign-In failed. Use Gmail + Password above or Continue as Guest.';
+                errBox.classList.remove('hidden');
+              }
+            }
+          } else if (code === 'auth/unauthorized-domain') {
+            if (errBox) {
+              errBox.textContent = 'Domain not authorized in Firebase Console (Authentication → Settings → Authorized domains). Use Gmail + Password above or Continue as Guest.';
+              errBox.classList.remove('hidden');
+            }
+          } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+            if (errBox) {
+              errBox.textContent = err?.message || 'Google Sign-In unavailable here. Use Gmail + Password above or Continue as Guest.';
+              errBox.classList.remove('hidden');
+            }
+          }
+        } finally {
+          googleBtn.disabled = false;
+        }
+      };
+    }
+
+    const guestBtn = document.getElementById('guestContinueBtn');
+    if (guestBtn) {
+      guestBtn.onclick = async () => {
+        errBox?.classList.add('hidden');
+        await unlockGuestWorkspace();
+        showToast('Opened in Guest Mode');
       };
     }
 
@@ -468,6 +566,15 @@
     setTimeout(hideSplashScreen, 1000);
 
     if (TVFirebase?.auth) {
+      if (window.location.protocol !== 'file:' && typeof TVFirebase.auth.getRedirectResult === 'function') {
+        TVFirebase.auth.getRedirectResult().catch((err) => {
+          if (err && errBox) {
+            errBox.textContent = err.message || 'Google Sign-In redirect failed.';
+            errBox.classList.remove('hidden');
+          }
+        });
+      }
+
       TVFirebase.auth.onAuthStateChanged(async (user) => {
         hideSplashScreen();
         if (user) {
@@ -485,55 +592,19 @@
             appShell?.classList.add('hidden');
             showVerifyStep(email);
           }
+        } else if (CloudSyncEngine.isGuestActive?.()) {
+          await unlockGuestWorkspace();
         } else {
           authScreen?.classList.remove('hidden');
           appShell?.classList.add('hidden');
           showAuthFormStep();
         }
       });
+    } else if (CloudSyncEngine.isGuestActive?.()) {
+      unlockGuestWorkspace();
     } else {
       hideSplashScreen();
       authScreen?.classList.remove('hidden');
-    }
-  }
-
-  async function unlockVerifiedWorkspace(firebaseUser) {
-    try { await CloudSyncEngine.signInWithVerifiedUser(firebaseUser); } catch (_) {}
-    applyAccountWatchlistsToUI();
-    hideSplashScreen();
-    document.getElementById('authScreen')?.classList.add('hidden');
-    document.getElementById('appShell')?.classList.remove('hidden');
-    updateSyncStatusUI('BASIC');
-    updateMT5StatusBadges();
-
-    if (!appBooted) {
-      appBooted = true;
-      const resume = TVStore.getResumeState();
-      applyTheme(TVStore.theme, true, true);
-      initUniversalMovableWidgets();
-      renderFavToolbar();
-      setGridLayout(resume.layoutGrid || '1x1', true);
-      selectPane(resume.selectedPaneIdx || 0, false);
-      panes[0].resize();
-      await panes[0].startFeed(true);
-      panes[0].resetPriceScale();
-      panes[0].chart?.timeScale()?.fitContent();
-      setTimeout(() => { panes[0].resize(); panes[0].chart?.timeScale()?.fitContent(); }, 120);
-      DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist());
-      if (resume.activeNav && resume.activeNav !== 'chart') switchBottomNav(resume.activeNav, true);
-    } else {
-      applyTheme(TVStore.theme, true, true);
-      setGridLayout(TVStore.layoutGrid || '1x1', true);
-      selectPane(TVStore.selectedPaneIdx || 0, false);
-      renderFavToolbar();
-      setTimeout(() => {
-        panes.forEach(p => {
-          if (!p.el.classList.contains('hidden')) {
-            p.resize();
-            p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent());
-          }
-        });
-      }, 40);
     }
   }
 
@@ -825,10 +896,15 @@
     modal.classList.add('open');
   }
 
+  function getOrientationMode() {
+    return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  }
+
   function clampMovableWidgetsInBounds() {
     document.querySelectorAll('.drag-grip[data-drag-target]').forEach(grip => {
       const el = document.getElementById(grip.dataset.dragTarget);
       if (!el || !el.style.left || !el.style.top) return;
+      if (el.id === 'fsTopRightBar' || el.id === 'fsWheelBar') return;
       const parent = el.offsetParent || document.body;
       const maxX = Math.max(0, parent.clientWidth - el.offsetWidth);
       const maxY = Math.max(0, parent.clientHeight - el.offsetHeight);
@@ -837,11 +913,22 @@
     });
   }
 
-  function getOrientationMode() {
-    return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  function clampFullscreenBarInScreen(el, leftVal, topVal) {
+    const rect = el.getBoundingClientRect();
+    const ew = Math.max(40, rect.width || el.offsetWidth || 160);
+    const eh = Math.max(24, rect.height || el.offsetHeight || 40);
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+    const pad = 4;
+    const maxX = Math.max(pad, vw - ew - pad);
+    const maxY = Math.max(pad, vh - eh - pad);
+    return {
+      left: Math.max(pad, Math.min(maxX, Number(leftVal) || pad)),
+      top: Math.max(pad, Math.min(maxY, Number(topVal) || pad))
+    };
   }
 
-  function makeElementMovableByDrag(el, storageKey, handleEl = null) {
+  function makeElementMovableByDrag(el, storageKey, handleEl = null, isFullscreenBar = false) {
     if (!el) return;
 
     const applySavedPositionForCurrentOrientation = () => {
@@ -853,16 +940,19 @@
           : null;
 
         if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
-          const parent = el.offsetParent || document.body;
-          const pw = parent.clientWidth || window.innerWidth;
-          const ph = parent.clientHeight || window.innerHeight;
-          const ew = el.offsetWidth || 120;
-          const eh = el.offsetHeight || 44;
-          const clampedX = Math.max(0, Math.min(Math.max(0, pw - ew), pos.left));
-          const clampedY = Math.max(0, Math.min(Math.max(0, ph - eh), pos.top));
-
-          el.style.left = clampedX + 'px';
-          el.style.top = clampedY + 'px';
+          if (isFullscreenBar) {
+            const clamped = clampFullscreenBarInScreen(el, pos.left, pos.top);
+            el.style.left = clamped.left + 'px';
+            el.style.top = clamped.top + 'px';
+          } else {
+            const parent = el.offsetParent || document.body;
+            const pw = parent.clientWidth || window.innerWidth;
+            const ph = parent.clientHeight || window.innerHeight;
+            const ew = el.offsetWidth || 120;
+            const eh = el.offsetHeight || 44;
+            el.style.left = Math.max(0, Math.min(Math.max(0, pw - ew), pos.left)) + 'px';
+            el.style.top = Math.max(0, Math.min(Math.max(0, ph - eh), pos.top)) + 'px';
+          }
           el.style.right = 'auto';
           el.style.bottom = 'auto';
           el.style.transform = 'none';
@@ -874,12 +964,12 @@
 
     if (!el.dataset.orientSyncBound) {
       el.dataset.orientSyncBound = '1';
-      window.addEventListener('resize', () => {
-        setTimeout(applySavedPositionForCurrentOrientation, 50);
-      });
-      window.addEventListener('orientationchange', () => {
-        setTimeout(applySavedPositionForCurrentOrientation, 120);
-      });
+      const syncOrient = () => {
+        setTimeout(applySavedPositionForCurrentOrientation, 40);
+        setTimeout(applySavedPositionForCurrentOrientation, 180);
+      };
+      window.addEventListener('resize', syncOrient);
+      window.addEventListener('orientationchange', syncOrient);
     }
 
     if (el.dataset.movableBound) return;
@@ -889,11 +979,17 @@
     let dragging = false, moved = false, startX = 0, startY = 0, origLeft = 0, origTop = 0;
 
     const begin = (cx, cy) => {
-      const parent = el.offsetParent || document.body;
-      const elRect = el.getBoundingClientRect();
-      const parentRect = parent.getBoundingClientRect();
-      origLeft = elRect.left - parentRect.left;
-      origTop = elRect.top - parentRect.top;
+      if (isFullscreenBar) {
+        const rect = el.getBoundingClientRect();
+        origLeft = rect.left;
+        origTop = rect.top;
+      } else {
+        const parent = el.offsetParent || document.body;
+        const elRect = el.getBoundingClientRect();
+        const parentRect = parent.getBoundingClientRect();
+        origLeft = elRect.left - parentRect.left;
+        origTop = elRect.top - parentRect.top;
+      }
       el.style.left = origLeft + 'px';
       el.style.top = origTop + 'px';
       el.style.right = 'auto';
@@ -909,13 +1005,20 @@
       if (!dragging) return;
       const dx = cx - startX;
       const dy = cy - startY;
-      if (Math.hypot(dx, dy) > 6) moved = true;
+      if (Math.hypot(dx, dy) > 5) moved = true;
       if (!moved) return;
-      const parent = el.offsetParent || document.body;
-      const maxX = Math.max(0, parent.clientWidth - el.offsetWidth);
-      const maxY = Math.max(0, parent.clientHeight - el.offsetHeight);
-      el.style.left = Math.max(0, Math.min(maxX, origLeft + dx)) + 'px';
-      el.style.top = Math.max(0, Math.min(maxY, origTop + dy)) + 'px';
+
+      if (isFullscreenBar) {
+        const clamped = clampFullscreenBarInScreen(el, origLeft + dx, origTop + dy);
+        el.style.left = clamped.left + 'px';
+        el.style.top = clamped.top + 'px';
+      } else {
+        const parent = el.offsetParent || document.body;
+        const maxX = Math.max(0, parent.clientWidth - el.offsetWidth);
+        const maxY = Math.max(0, parent.clientHeight - el.offsetHeight);
+        el.style.left = Math.max(0, Math.min(maxX, origLeft + dx)) + 'px';
+        el.style.top = Math.max(0, Math.min(maxY, origTop + dy)) + 'px';
+      }
     };
 
     const end = () => {
@@ -924,12 +1027,15 @@
       if (moved) {
         try {
           const mode = getOrientationMode();
+          const finalPos = isFullscreenBar
+            ? clampFullscreenBarInScreen(el, parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0)
+            : { left: parseFloat(el.style.left) || 0, top: parseFloat(el.style.top) || 0 };
+          el.style.left = finalPos.left + 'px';
+          el.style.top = finalPos.top + 'px';
+
           const existing = JSON.parse(localStorage.getItem(storageKey) || 'null') || {};
           const map = (existing && typeof existing === 'object' && !Array.isArray(existing)) ? existing : {};
-          map[mode] = {
-            left: parseFloat(el.style.left) || 0,
-            top: parseFloat(el.style.top) || 0
-          };
+          map[mode] = { left: finalPos.left, top: finalPos.top };
           localStorage.setItem(storageKey, JSON.stringify(map));
         } catch (_) {}
       }
@@ -959,6 +1065,7 @@
     const fsSymBtn = document.getElementById('fsSymWheelBtn');
     const fsTfBtn = document.getElementById('fsTfWheelBtn');
     return (
+      document.getElementById('fsTopRightBar') ||
       document.getElementById('fsWheelBar') ||
       document.getElementById('fsWheelsWrap') ||
       document.getElementById('fullscreenWheelBar') ||
@@ -983,15 +1090,15 @@
       fsBar.style.visibility = 'visible';
     }
 
-    const grip = fsBar.querySelector('.drag-grip') || fsBar;
-    makeElementMovableByDrag(fsBar, 'tvfb_wpos_fsWheelBar', grip === fsBar ? null : grip);
+    const grip = fsBar.querySelector('.drag-grip') || null;
+    makeElementMovableByDrag(fsBar, 'tvfb_wpos_fsWheelBar', grip, true);
   }
 
   function initUniversalMovableWidgets() {
     document.querySelectorAll('.drag-grip[data-drag-target]').forEach(grip => {
       const targetId = grip.dataset.dragTarget;
       const el = document.getElementById(targetId);
-      if (el) makeElementMovableByDrag(el, 'tvfb_wpos_' + targetId, grip);
+      if (el) makeElementMovableByDrag(el, 'tvfb_wpos_' + targetId, grip, false);
     });
     ensureFullscreenWheelBarMovable(false);
     setTimeout(clampMovableWidgetsInBounds, 50);
@@ -1285,15 +1392,30 @@
   }
 
   function updateSyncStatusUI(label = 'BASIC') {
-    const isSignedIn = !!TVStore.currentUser?.email;
+    const isGuest = !!TVStore.currentUser?.isGuest;
+    const isSignedIn = !!TVStore.currentUser?.email && !isGuest;
     const topDot = document.getElementById('topSyncStatusDot');
+    const badgeEl = document.getElementById('cloudSyncBadge');
+    const nameEl = document.getElementById('gmailUserName');
+    const avatarTextEl = document.getElementById('menuAvatar');
+    const avatarImgEl = document.getElementById('gmailUserAvatar');
+    const signOutEl = document.getElementById('googleSignOutBtn');
+
     if (topDot) topDot.classList.toggle('synced', isSignedIn);
-    if (isSignedIn) {
+
+    if (isGuest) {
+      if (nameEl) nameEl.textContent = 'Guest User';
+      if (badgeEl) badgeEl.textContent = 'GUEST';
+      if (avatarTextEl) {
+        avatarTextEl.textContent = 'G';
+        avatarTextEl.classList.remove('hidden');
+      }
+      avatarImgEl?.classList.add('hidden');
+      if (signOutEl) signOutEl.innerHTML = '<span>↪ Sign In / Exit Guest</span>';
+    } else if (isSignedIn) {
       const cleanHandle = (TVStore.currentUser.name || 'Trader').toLowerCase().replace(/[^a-z0-9._]/g, '') || 'trader';
-      const nameEl = document.getElementById('gmailUserName');
-      const avatarTextEl = document.getElementById('menuAvatar');
-      const avatarImgEl = document.getElementById('gmailUserAvatar');
       if (nameEl) nameEl.textContent = cleanHandle;
+      if (badgeEl) badgeEl.textContent = label || 'BASIC';
       if (TVStore.currentUser.avatar && avatarImgEl) {
         avatarImgEl.src = TVStore.currentUser.avatar;
         avatarImgEl.classList.remove('hidden');
@@ -1303,6 +1425,7 @@
         avatarTextEl.classList.remove('hidden');
         avatarImgEl?.classList.add('hidden');
       }
+      if (signOutEl) signOutEl.innerHTML = '<span>↪ Sign Out</span>';
     }
     ensureTwelveDataApiKeyMenuUI();
     updateMenuProfileStats();
@@ -1450,23 +1573,33 @@
     };
   }
   const contactInfoRow = document.getElementById('contactInfoRow');
-  if (contactInfoRow) contactInfoRow.onclick = () => { if (TVStore.currentUser?.email) showToast(TVStore.currentUser.email); };
+  if (contactInfoRow) {
+    contactInfoRow.onclick = () => {
+      if (TVStore.currentUser?.isGuest) showToast('Guest Mode (Local Storage Only)');
+      else if (TVStore.currentUser?.email) showToast(TVStore.currentUser.email);
+    };
+  }
 
   const signOutBtn = document.getElementById('googleSignOutBtn');
   if (signOutBtn) {
     signOutBtn.onclick = () => {
+      const wasGuest = !!TVStore.currentUser?.isGuest;
       persistWorkspaceNow();
       CloudSyncEngine.signOut();
       document.getElementById('appShell')?.classList.add('hidden');
       document.getElementById('authScreen')?.classList.remove('hidden');
       showAuthFormStep();
-      showToast('Signed out');
+      showToast(wasGuest ? 'Exited Guest Mode' : 'Signed out');
     };
   }
 
   const delAccBtn = document.getElementById('deleteAccountBtn');
   if (delAccBtn) {
     delAccBtn.onclick = async () => {
+      if (TVStore.currentUser?.isGuest) {
+        showToast('Guest mode has no cloud account to delete');
+        return;
+      }
       if (!confirm('Delete your account permanently?')) return;
       try {
         const user = TVFirebase.auth?.currentUser;
@@ -3287,7 +3420,7 @@
       }, 40);
     } else if (viewName === 'watchlist') { DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist()); renderWatchlist(); }
     else if (viewName === 'trading') renderTradingView();
-    else if (viewName === 'menu' || viewName === 'settings' || viewName === 'theme-picker' || viewName === 'about') updateSyncStatusUI('BASIC');
+    else if (viewName === 'menu' || viewName === 'settings' || viewName === 'theme-picker' || viewName === 'about') updateSyncStatusUI(TVStore.currentUser?.isGuest ? 'GUEST' : 'BASIC');
   }
 
   document.querySelectorAll('.bnav-btn').forEach(btn => { btn.onclick = () => switchBottomNav(btn.dataset.nav); });
