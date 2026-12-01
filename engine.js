@@ -1,16 +1,17 @@
 /* ============================================================================
-   ENGINE.JS — Store, Firebase Auth (Project: trading-app-109e8) + Basic Cloud
-               Vault (No Overwrite), Technical Indicators Math, Real DataFeed
-               (Twelve Data API 5,000-Bar Deep History + Unlimited Left-Scroll
-               Pagination + Weekend/Flat Candle Removal for Gold & Forex +
-               Binance Crypto), Full Drawing Catalog, MT5 Engine & CSV Exporter
+   ENGINE.JS — Store, Firebase Auth (Project: trading-app-109e8) + Strict
+               Per-Gmail & Guest Isolated Vault, Technical Indicators Math,
+               Real DataFeed (Twelve Data API 5,000-Bar Deep History +
+               Unlimited Left-Scroll Pagination + Latest OHLC Sync +
+               Weekend/Flat Candle Removal + Binance Crypto), Full Drawing
+               Catalog, MT5 Engine & CSV Exporter
    ============================================================================ */
 
 (function () {
   'use strict';
 
   /* --------------------------------------------------------------------------
-     1. FIREBASE CONFIG & INITIALIZATION
+     1. FIREBASE CONFIG & INITIALIZATION (REUSE FIREBASE-CONFIG.JS IF LOADED)
      -------------------------------------------------------------------------- */
   const FIREBASE_CONFIG = {
     apiKey: 'AIzaSyD3YEeGy0YZsWc0vpof0EEnQUnUjsol1-o',
@@ -22,25 +23,38 @@
     measurementId: 'G-8D8MLG7M7X'
   };
 
-  let fbApp = null;
-  let fbAuth = null;
-  let fbDb = null;
-  let googleProvider = null;
+  let fbApp = window.TVFirebase?.app || null;
+  let fbAuth = window.TVFirebase?.auth || null;
+  let fbDb = window.TVFirebase?.db || null;
+  let googleProvider = window.TVFirebase?.googleProvider || null;
 
   try {
     if (window.firebase && firebase.apps) {
-      fbApp = firebase.apps.length ? firebase.app() : firebase.initializeApp(FIREBASE_CONFIG);
-      fbAuth = firebase.auth();
-      googleProvider = new firebase.auth.GoogleAuthProvider();
-      googleProvider.setCustomParameters({ prompt: 'select_account' });
-      try { fbDb = firebase.firestore(); } catch (_) { fbDb = null; }
+      if (!fbApp) fbApp = firebase.apps.length ? firebase.app() : firebase.initializeApp(FIREBASE_CONFIG);
+      if (!fbAuth) fbAuth = firebase.auth();
+      if (!googleProvider) {
+        googleProvider = new firebase.auth.GoogleAuthProvider();
+        googleProvider.addScope('email');
+        googleProvider.addScope('profile');
+        googleProvider.setCustomParameters({ prompt: 'select_account' });
+      }
+      if (!fbDb) {
+        try { fbDb = firebase.firestore(); } catch (_) { fbDb = null; }
+      }
     }
   } catch (_) {
     fbAuth = null;
     fbDb = null;
   }
 
-  window.TVFirebase = { app: fbApp, auth: fbAuth, db: fbDb, googleProvider };
+  window.TVFirebase = Object.assign({}, window.TVFirebase || {}, {
+    config: FIREBASE_CONFIG,
+    app: fbApp,
+    auth: fbAuth,
+    db: fbDb,
+    googleProvider,
+    isReady: Boolean(fbApp && fbAuth)
+  });
 
   /* --------------------------------------------------------------------------
      2. CENTRAL STORE & CATALOGS
@@ -58,7 +72,8 @@
     THEME: 'tvfb_theme_v1',
     MT5: 'tvfb_mt5_v2',
     RESUME: 'tvfb_resume_session_v1',
-    TWELVE_KEY: 'tvfb_twelvedata_apikey_v1'
+    TWELVE_KEY: 'tvfb_twelvedata_apikey_v1',
+    GUEST_ACTIVE: 'tvfb_guest_mode_active_v1'
   };
 
   const DEFAULT_WATCHLIST = [
@@ -559,8 +574,10 @@
   window.TVStore = TVStore;
 
   /* --------------------------------------------------------------------------
-     3. BASIC CLOUD SYNC ENGINE (STRICT PER-GMAIL ISOLATION)
+     3. BASIC CLOUD SYNC ENGINE (STRICT PER-GMAIL & GUEST ISOLATION)
      -------------------------------------------------------------------------- */
+  const GUEST_VAULT_KEY = 'tvfb_cloud_vault__guest_local_';
+
   const CloudSyncEngine = {
     syncTimer: null,
 
@@ -570,6 +587,10 @@
 
     getLocalVaultKey(email) {
       return 'tvfb_cloud_vault_' + String(email || '').trim().toLowerCase();
+    },
+
+    isGuestActive() {
+      try { return localStorage.getItem(STORAGE_KEYS.GUEST_ACTIVE) === '1'; } catch (_) { return false; }
     },
 
     hasMeaningfulData(snap) {
@@ -589,12 +610,53 @@
       return Boolean(hasDrawings || hasToolTpls || hasLayouts || hasCustomSyms || hasTwelveKey || hasMt5 || hasMultiWl);
     },
 
+    signInAsGuest() {
+      if (this.syncTimer) {
+        clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
+      try { localStorage.setItem(STORAGE_KEYS.GUEST_ACTIVE, '1'); } catch (_) {}
+
+      TVStore.currentUser = {
+        uid: 'guest_local',
+        email: '',
+        name: 'Guest',
+        avatar: '',
+        verified: false,
+        isGuest: true
+      };
+      TVStore.authProvider = 'guest';
+      TVStore.syncMode = 'LOCAL';
+
+      let guestSnap = null;
+      try {
+        const raw = localStorage.getItem(GUEST_VAULT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.isGuest === true) guestSnap = parsed;
+        }
+      } catch (_) {}
+
+      if (guestSnap && this.hasMeaningfulData(guestSnap)) {
+        TVStore.importWorkspaceSnapshot(guestSnap);
+      } else {
+        TVStore.resetToFreshAccountState(false);
+        this.pushNow();
+      }
+      window.TVUI?.updateSyncStatusUI?.('GUEST');
+    },
+
     async signInWithVerifiedUser(firebaseUser) {
+      if (TVStore.currentUser?.isGuest) {
+        await this.pushNow();
+      }
+      try { localStorage.removeItem(STORAGE_KEYS.GUEST_ACTIVE); } catch (_) {}
+
       const email = String(firebaseUser.email || '').trim().toLowerCase();
       const displayName = firebaseUser.displayName || email.split('@')[0];
       const avatar = firebaseUser.photoURL || '';
 
-      TVStore.currentUser = { uid: firebaseUser.uid, email, name: displayName, avatar, verified: true };
+      TVStore.currentUser = { uid: firebaseUser.uid, email, name: displayName, avatar, verified: true, isGuest: false };
       TVStore.authProvider = 'gmail';
       TVStore.syncMode = 'BASIC';
 
@@ -634,12 +696,21 @@
     },
 
     scheduleBasicSync() {
-      if (!TVStore.currentUser?.email) return;
+      if (!TVStore.currentUser?.email && !TVStore.currentUser?.isGuest) return;
       if (this.syncTimer) clearTimeout(this.syncTimer);
       this.syncTimer = setTimeout(() => { this.pushNow(); }, 450);
     },
 
     async pushNow() {
+      if (TVStore.currentUser?.isGuest) {
+        const guestPayload = Object.assign(
+          { isGuest: true, uid: 'guest_local', syncMode: 'LOCAL' },
+          TVStore.exportWorkspaceSnapshot()
+        );
+        try { localStorage.setItem(GUEST_VAULT_KEY, JSON.stringify(guestPayload)); } catch (_) {}
+        return;
+      }
+
       if (!TVStore.currentUser?.email) return;
       const email = String(TVStore.currentUser.email).trim().toLowerCase();
       const payload = Object.assign({ email, uid: TVStore.currentUser.uid || '', syncMode: 'BASIC' }, TVStore.exportWorkspaceSnapshot());
@@ -654,13 +725,24 @@
         clearTimeout(this.syncTimer);
         this.syncTimer = null;
       }
-      const prevEmail = String(TVStore.currentUser?.email || '').trim().toLowerCase();
-      if (prevEmail) {
+      if (TVStore.currentUser?.isGuest) {
         try {
-          const payload = Object.assign({ email: prevEmail, uid: TVStore.currentUser.uid || '', syncMode: 'BASIC' }, TVStore.exportWorkspaceSnapshot());
-          localStorage.setItem(this.getLocalVaultKey(prevEmail), JSON.stringify(payload));
+          const guestPayload = Object.assign(
+            { isGuest: true, uid: 'guest_local', syncMode: 'LOCAL' },
+            TVStore.exportWorkspaceSnapshot()
+          );
+          localStorage.setItem(GUEST_VAULT_KEY, JSON.stringify(guestPayload));
         } catch (_) {}
+      } else {
+        const prevEmail = String(TVStore.currentUser?.email || '').trim().toLowerCase();
+        if (prevEmail) {
+          try {
+            const payload = Object.assign({ email: prevEmail, uid: TVStore.currentUser.uid || '', syncMode: 'BASIC' }, TVStore.exportWorkspaceSnapshot());
+            localStorage.setItem(this.getLocalVaultKey(prevEmail), JSON.stringify(payload));
+          } catch (_) {}
+        }
       }
+      try { localStorage.removeItem(STORAGE_KEYS.GUEST_ACTIVE); } catch (_) {}
       TVStore.currentUser = null;
       TVStore.resetToFreshAccountState(false);
       if (fbAuth) { try { fbAuth.signOut(); } catch (_) {} }
@@ -807,7 +889,7 @@
 
   /* --------------------------------------------------------------------------
      5. REAL MARKET DATA FEED (TWELVE DATA 5,000-BAR + INFINITE HISTORY +
-        SATURDAY/SUNDAY WEEKEND & FLAT CANDLE REMOVAL + BINANCE CRYPTO)
+        LATEST OHLC SYNC + WEEKEND & FLAT CANDLE REMOVAL + BINANCE CRYPTO)
      -------------------------------------------------------------------------- */
   const DataFeed = {
     isWeekendTimestamp(tsSec, sym = 'XAUUSD', tfSec = 60) {
@@ -975,14 +1057,14 @@
         .finally(() => { if (timer) clearTimeout(timer); });
     },
 
-    async fetchTwelveDataHistory(sym, tfSec, beforeTimeSec = null) {
+    async fetchTwelveDataHistory(sym, tfSec, beforeTimeSec = null, outputsizeOverride = 5000) {
       const apiKey = (TVStore.twelveDataKey || '').trim();
       if (!apiKey) throw new Error('Twelve Data API key not set');
 
       const tdSym = this.getTwelveDataSymbol(sym);
       const tdInt = this.getTwelveDataInterval(tfSec);
       const needAgg = Number(tfSec) === 180 || Number(tfSec) === 43200;
-      const outputsize = 5000;
+      const outputsize = Math.max(5, Math.min(5000, Number(outputsizeOverride) || 5000));
 
       let url = `https://api.twelvedata.com/time_series?symbol=${encodeURIComponent(tdSym)}&interval=${encodeURIComponent(tdInt)}&outputsize=${outputsize}&timezone=UTC&apikey=${encodeURIComponent(apiKey)}`;
       if (beforeTimeSec && isFinite(beforeTimeSec) && beforeTimeSec > 0) {
@@ -1024,10 +1106,11 @@
       return needAgg ? this.sanitizeBars(this.aggregateBars(clean, tfSec), sym, tfSec) : clean;
     },
 
-    async fetchBinanceHistory(sym, tfSec, beforeTimeSec = null) {
+    async fetchBinanceHistory(sym, tfSec, beforeTimeSec = null, limitOverride = 1000) {
       const bSym = this.getBinanceSymbol(sym);
       const interval = this.getBinanceInterval(tfSec);
-      let url = `https://api.binance.com/api/v3/klines?symbol=${bSym}&interval=${interval}&limit=1000`;
+      const limit = Math.max(5, Math.min(1000, Number(limitOverride) || 1000));
+      let url = `https://api.binance.com/api/v3/klines?symbol=${bSym}&interval=${interval}&limit=${limit}`;
       if (beforeTimeSec && isFinite(beforeTimeSec) && beforeTimeSec > 0) {
         url += `&endTime=${(Math.floor(beforeTimeSec) - 1) * 1000}`;
       }
@@ -1093,6 +1176,21 @@
       }
 
       return this.sanitizeBars(older, sym, tfSec);
+    },
+
+    async loadLatestBars(sym, tfSec, count = 6) {
+      const meta = TVStore.getSymMeta(sym);
+      const needAgg = Number(tfSec) === 180 || Number(tfSec) === 43200;
+      const reqCount = needAgg ? Math.max(18, count * 3) : Math.max(6, count);
+      let latest = [];
+
+      if (meta.cat === 'Crypto') {
+        try { latest = await this.fetchBinanceHistory(sym, tfSec, null, reqCount); } catch (_) {}
+      } else if (TVStore.twelveDataKey) {
+        try { latest = await this.fetchTwelveDataHistory(sym, tfSec, null, reqCount); } catch (_) {}
+      }
+
+      return this.sanitizeBars(latest, sym, tfSec);
     },
 
     subscribeLive(sym, onTick, registerCleanup) {
@@ -1164,7 +1262,7 @@
           } catch (_) {}
         };
         pollOnce();
-        pollId = setInterval(pollOnce, 10000);
+        pollId = setInterval(pollOnce, 12000);
       };
 
       try {
