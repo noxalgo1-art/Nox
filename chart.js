@@ -1,10 +1,10 @@
 /* ============================================================================
-   CHART.JS — TradingView Lightweight Charts Engine + India Time (IST UTC+5:30)
-              + Official OHLC Candle Sync + Instant Alert Line Registration &
-              Candle Hit Check + Tap-Only Price Badge on Alert Lines +
-              Unlimited Left-Scroll History Pagination + Zero Weekend/Flat
-              Candle Guard + Exact Candle-Center Time Lock Across All
-              Timeframes + Zoom-Scaled Text (Sizes 6 & 8)
+   CHART.JS — TradingView Lightweight Charts Engine + No Attribution Logo +
+              India Time (IST UTC+5:30) + Official OHLC Candle Sync +
+              Instant Alert Line Registration & Candle Hit Check + Tap-Only
+              Price Badge on Alert Lines + Unlimited Left-Scroll History
+              Pagination + Zero Weekend/Flat Candle Guard + Exact Candle-Center
+              Time Lock Across All Timeframes + Zoom-Scaled Text (Sizes 6 & 8)
    ============================================================================ */
 
 (function () {
@@ -606,7 +606,8 @@
       this.chart.applyOptions({
         layout: {
           background: { type: 'solid', color: isLight ? '#FFFFFF' : '#000000' },
-          textColor: '#787B86'
+          textColor: '#787B86',
+          attributionLogo: false
         },
         grid: {
           vertLines: { color: gridCol },
@@ -2237,7 +2238,7 @@
             if (d.pts?.length && d.type !== 'brush' && d.type !== 'highlighter' && d.pts[activeHandleIdx]) {
               d.pts[activeHandleIdx] = { x: anc.nx, y: anc.ny, p: anc.price, t: anc.time, fb: anc.futureBars };
             } else if (activeHandleIdx === 0) {
-              d.x1 = anc.nx; d.y1 = a1.ny; d.p1 = anc.price; d.t1 = anc.time; d.fb1 = anc.futureBars;
+              d.x1 = anc.nx; d.y1 = anc.ny; d.p1 = anc.price; d.t1 = anc.time; d.fb1 = anc.futureBars;
               if (d.isPriceAlert) d.alertTriggered = false;
             } else if (activeHandleIdx === 1) {
               d.x2 = anc.nx; d.y2 = anc.ny; d.p2 = anc.price; d.t2 = anc.time; d.fb2 = anc.futureBars;
