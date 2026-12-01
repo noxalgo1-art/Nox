@@ -43,7 +43,7 @@ jobs:
           mkdir -p app/src/main/assets/www
           mkdir -p build/gen build/obj build/dex
 
-          cp index.html engine.js chart.js app.js styles.css firebase-config.js app/src/main/assets/www/
+          cp index.html engine.js chart.js app.js styles.css firebase-config.js 35314.png app/src/main/assets/www/
 
           python3 - << 'PY'
           import os
@@ -60,8 +60,8 @@ jobs:
           top = (h - side) // 2
           img = img.crop((left, top, left + side, top + side))
 
-          # App ke andar Splash aur Login screen ke liye logo.png
           web_logo = img.resize((256, 256), Image.Resampling.LANCZOS)
+          web_logo.save("app/src/main/assets/www/35314.png", "PNG")
           web_logo.save("app/src/main/assets/www/logo.png", "PNG")
           web_logo.save("app/src/main/assets/www/noxalgo-logo.png", "PNG")
 
@@ -104,8 +104,8 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="com.noxalgo.supercharts"
-              android:versionCode="6"
-              android:versionName="1.5">
+              android:versionCode="8"
+              android:versionName="1.7">
 
               <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -113,6 +113,9 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.VIBRATE" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
               <application
                   android:label="NoxAlgo"
@@ -126,12 +129,18 @@ jobs:
                       android:name=".MainActivity"
                       android:label="NoxAlgo"
                       android:exported="true"
+                      android:launchMode="singleTop"
                       android:configChanges="orientation|screenSize|keyboardHidden">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <service
+                      android:name=".AlertMonitorService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
               </application>
           </manifest>
           EOF
@@ -151,26 +160,429 @@ jobs:
           </FrameLayout>
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/noxalgo/supercharts/AlertMonitorService.java
+          package com.noxalgo.supercharts;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.content.pm.ServiceInfo;
+          import android.os.Build;
+          import android.os.IBinder;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Calendar;
+          import java.util.Date;
+          import java.util.HashMap;
+          import java.util.HashSet;
+          import java.util.List;
+          import java.util.Locale;
+          import java.util.Map;
+          import java.util.Set;
+          import java.util.TimeZone;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.ScheduledExecutorService;
+          import java.util.concurrent.TimeUnit;
+
+          public class AlertMonitorService extends Service {
+              public static final String PREFS_NAME = "noxalgo_alerts_prefs";
+              public static final String KEY_ALERTS_JSON = "alerts_json";
+              public static final String KEY_TD_API_KEY = "td_api_key";
+              public static final String KEY_TRIGGERED_JSON = "triggered_json";
+              public static final String ALERT_CHANNEL_ID = "noxalgo_price_alerts";
+              public static final String MONITOR_CHANNEL_ID = "noxalgo_bg_monitor";
+              private static final int FG_NOTIF_ID = 4401;
+
+              private ScheduledExecutorService scheduler;
+              private final Map<String, Double> lastPrices = new HashMap<>();
+              private long lastTdPollMs = 0L;
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  ensureChannels();
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  startAsForeground();
+                  JSONArray alerts = readActiveAlerts();
+                  if (alerts.length() == 0) {
+                      stopMonitoring();
+                      return START_NOT_STICKY;
+                  }
+                  startLoop();
+                  return START_STICKY;
+              }
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public void onDestroy() {
+                  if (scheduler != null) {
+                      scheduler.shutdownNow();
+                      scheduler = null;
+                  }
+                  super.onDestroy();
+              }
+
+              private void stopMonitoring() {
+                  if (scheduler != null) {
+                      scheduler.shutdownNow();
+                      scheduler = null;
+                  }
+                  stopForeground(STOP_FOREGROUND_REMOVE);
+                  stopSelf();
+              }
+
+              private void ensureChannels() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm == null) return;
+
+                      NotificationChannel alertCh = new NotificationChannel(
+                          ALERT_CHANNEL_ID,
+                          "NoxAlgo Price Alerts",
+                          NotificationManager.IMPORTANCE_HIGH
+                      );
+                      alertCh.setDescription("Price alert notifications for NoxAlgo charts");
+                      alertCh.enableVibration(true);
+                      nm.createNotificationChannel(alertCh);
+
+                      NotificationChannel bgCh = new NotificationChannel(
+                          MONITOR_CHANNEL_ID,
+                          "NoxAlgo Alert Monitor",
+                          NotificationManager.IMPORTANCE_LOW
+                      );
+                      bgCh.setDescription("Keeps price alerts active in background");
+                      bgCh.setSound(null, null);
+                      nm.createNotificationChannel(bgCh);
+                  }
+              }
+
+              private void startAsForeground() {
+                  Intent openIntent = new Intent(this, MainActivity.class);
+                  openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                  PendingIntent pi = PendingIntent.getActivity(
+                      this,
+                      1,
+                      openIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                  );
+
+                  Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
+                      ? new Notification.Builder(this, MONITOR_CHANNEL_ID)
+                      : new Notification.Builder(this);
+
+                  Notification notif = builder
+                      .setSmallIcon(R.mipmap.ic_launcher)
+                      .setContentTitle("NoxAlgo Price Alerts Active")
+                      .setContentText("Monitoring your chart alerts in background")
+                      .setOngoing(true)
+                      .setContentIntent(pi)
+                      .build();
+
+                  if (Build.VERSION.SDK_INT >= 29) {
+                      startForeground(FG_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                  } else {
+                      startForeground(FG_NOTIF_ID, notif);
+                  }
+              }
+
+              private void startLoop() {
+                  if (scheduler != null && !scheduler.isShutdown()) return;
+                  scheduler = Executors.newSingleThreadScheduledExecutor();
+                  scheduler.scheduleWithFixedDelay(this::pollAndCheck, 2, 8, TimeUnit.SECONDS);
+              }
+
+              private synchronized JSONArray readActiveAlerts() {
+                  SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                  String raw = sp.getString(KEY_ALERTS_JSON, "[]");
+                  try {
+                      return new JSONArray(raw);
+                  } catch (Exception e) {
+                      return new JSONArray();
+                  }
+              }
+
+              private boolean isForexWeekendClosed() {
+                  Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+                  int day = cal.get(Calendar.DAY_OF_WEEK);
+                  int hour = cal.get(Calendar.HOUR_OF_DAY);
+                  if (day == Calendar.SATURDAY) return true;
+                  if (day == Calendar.SUNDAY && hour < 22) return true;
+                  if (day == Calendar.FRIDAY && hour >= 22) return true;
+                  return false;
+              }
+
+              private String httpGet(String urlStr) {
+                  HttpURLConnection conn = null;
+                  try {
+                      URL url = new URL(urlStr);
+                      conn = (HttpURLConnection) url.openConnection();
+                      conn.setConnectTimeout(5000);
+                      conn.setReadTimeout(6000);
+                      conn.setRequestMethod("GET");
+                      conn.setUseCaches(false);
+                      if (conn.getResponseCode() != 200) return null;
+                      BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                      StringBuilder sb = new StringBuilder();
+                      String line;
+                      while ((line = br.readLine()) != null) sb.append(line);
+                      br.close();
+                      return sb.toString();
+                  } catch (Exception e) {
+                      return null;
+                  } finally {
+                      if (conn != null) conn.disconnect();
+                  }
+              }
+
+              private void pollAndCheck() {
+                  try {
+                      SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                      JSONArray alerts = readActiveAlerts();
+                      if (alerts.length() == 0) {
+                          stopMonitoring();
+                          return;
+                      }
+
+                      Set<String> cryptoSyms = new HashSet<>();
+                      Map<String, String> tdSymMap = new HashMap<>();
+                      for (int i = 0; i < alerts.length(); i++) {
+                          JSONObject al = alerts.optJSONObject(i);
+                          if (al == null) continue;
+                          boolean isCrypto = al.optBoolean("isCrypto", false);
+                          if (isCrypto) {
+                              String bSym = al.optString("bSym", "");
+                              if (!bSym.isEmpty()) cryptoSyms.add(bSym);
+                          } else {
+                              String tdSym = al.optString("tdSym", "");
+                              String sym = al.optString("sym", "");
+                              if (!tdSym.isEmpty() && !sym.isEmpty()) tdSymMap.put(sym, tdSym);
+                          }
+                      }
+
+                      Map<String, Double> liveMap = new HashMap<>();
+
+                      for (String bSym : cryptoSyms) {
+                          String body = httpGet("https://api.binance.com/api/v3/ticker/price?symbol=" + URLEncoder.encode(bSym, "UTF-8"));
+                          if (body != null) {
+                              try {
+                                  JSONObject obj = new JSONObject(body);
+                                  double px = Double.parseDouble(obj.optString("price", "0"));
+                                  if (px > 0) liveMap.put("CRYPTO:" + bSym, px);
+                              } catch (Exception ignored) {}
+                          }
+                      }
+
+                      String tdKey = sp.getString(KEY_TD_API_KEY, "").trim();
+                      long nowMs = System.currentTimeMillis();
+                      if (!tdSymMap.isEmpty() && !tdKey.isEmpty() && !isForexWeekendClosed() && (nowMs - lastTdPollMs >= 16000L)) {
+                          lastTdPollMs = nowMs;
+                          List<String> uniqueTd = new ArrayList<>(new HashSet<>(tdSymMap.values()));
+                          StringBuilder joined = new StringBuilder();
+                          for (int i = 0; i < uniqueTd.size(); i++) {
+                              if (i > 0) joined.append(",");
+                              joined.append(uniqueTd.get(i));
+                          }
+                          String url = "https://api.twelvedata.com/price?symbol="
+                              + URLEncoder.encode(joined.toString(), "UTF-8")
+                              + "&apikey=" + URLEncoder.encode(tdKey, "UTF-8");
+                          String body = httpGet(url);
+                          if (body != null) {
+                              try {
+                                  JSONObject root = new JSONObject(body);
+                                  if (uniqueTd.size() == 1 && root.has("price")) {
+                                      double px = Double.parseDouble(root.optString("price", "0"));
+                                      if (px > 0) liveMap.put("TD:" + uniqueTd.get(0), px);
+                                  } else {
+                                      for (String tdS : uniqueTd) {
+                                          JSONObject sub = root.optJSONObject(tdS);
+                                          if (sub != null && sub.has("price")) {
+                                              double px = Double.parseDouble(sub.optString("price", "0"));
+                                              if (px > 0) liveMap.put("TD:" + tdS, px);
+                                          }
+                                      }
+                                  }
+                              } catch (Exception ignored) {}
+                          }
+                      }
+
+                      JSONArray remaining = new JSONArray();
+                      List<JSONObject> newlyTriggered = new ArrayList<>();
+
+                      for (int i = 0; i < alerts.length(); i++) {
+                          JSONObject al = alerts.optJSONObject(i);
+                          if (al == null) continue;
+
+                          String id = al.optString("id", "");
+                          String sym = al.optString("sym", "");
+                          boolean isCrypto = al.optBoolean("isCrypto", false);
+                          double targetPx = al.optDouble("price", Double.NaN);
+                          int prec = al.optInt("prec", 2);
+                          String note = al.optString("note", "");
+
+                          String lookupKey = isCrypto
+                              ? ("CRYPTO:" + al.optString("bSym", ""))
+                              : ("TD:" + al.optString("tdSym", ""));
+
+                          Double liveObj = liveMap.get(lookupKey);
+                          if (liveObj == null || Double.isNaN(targetPx)) {
+                              remaining.put(al);
+                              continue;
+                          }
+
+                          double livePx = liveObj;
+                          Double prevObj = lastPrices.containsKey(id)
+                              ? lastPrices.get(id)
+                              : (al.has("lastPx") && !al.isNull("lastPx") ? al.optDouble("lastPx", livePx) : livePx);
+                          double prevPx = prevObj != null ? prevObj : livePx;
+                          lastPrices.put(id, livePx);
+
+                          double tol = Math.max(Math.pow(10, -prec) * 2.0, Math.abs(livePx) * 0.00015);
+                          boolean touched = Math.abs(livePx - targetPx) <= tol;
+                          boolean crossed = (prevPx <= targetPx && livePx >= targetPx)
+                              || (prevPx >= targetPx && livePx <= targetPx);
+
+                          if (touched || crossed) {
+                              String pxFmt = String.format(Locale.US, "%." + Math.max(0, Math.min(6, prec)) + "f", targetPx);
+                              String title = "🔔 Alert Hit: " + sym + " @ " + pxFmt;
+                              String bodyText = !note.isEmpty() ? note : (sym + " hit " + pxFmt);
+                              showTriggerNotification(title, bodyText);
+
+                              JSONObject trig = new JSONObject();
+                              trig.put("id", id);
+                              trig.put("sym", sym);
+                              trig.put("price", pxFmt);
+                              trig.put("note", bodyText);
+                              trig.put("timeStr", new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()));
+                              newlyTriggered.add(trig);
+                              lastPrices.remove(id);
+                          } else {
+                              al.put("lastPx", livePx);
+                              remaining.put(al);
+                          }
+                      }
+
+                      if (!newlyTriggered.isEmpty()) {
+                          synchronized (AlertMonitorService.class) {
+                              String existingTrigRaw = sp.getString(KEY_TRIGGERED_JSON, "[]");
+                              JSONArray trigArr;
+                              try {
+                                  trigArr = new JSONArray(existingTrigRaw);
+                              } catch (Exception e) {
+                                  trigArr = new JSONArray();
+                              }
+                              for (JSONObject item : newlyTriggered) {
+                                  trigArr.put(item);
+                              }
+                              sp.edit()
+                                  .putString(KEY_ALERTS_JSON, remaining.toString())
+                                  .putString(KEY_TRIGGERED_JSON, trigArr.toString())
+                                  .apply();
+                          }
+                          MainActivity.notifyJsBackgroundTrigger();
+                      } else {
+                          sp.edit().putString(KEY_ALERTS_JSON, remaining.toString()).apply();
+                      }
+
+                      if (remaining.length() == 0) {
+                          stopMonitoring();
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              private void showTriggerNotification(String title, String body) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 33 &&
+                          checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                          return;
+                      }
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm == null) return;
+
+                      Intent openIntent = new Intent(this, MainActivity.class);
+                      openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      PendingIntent pi = PendingIntent.getActivity(
+                          this,
+                          2,
+                          openIntent,
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                      );
+
+                      Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
+                          ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                          : new Notification.Builder(this);
+
+                      builder.setSmallIcon(R.mipmap.ic_launcher)
+                          .setContentTitle(title)
+                          .setContentText(body)
+                          .setAutoCancel(true)
+                          .setContentIntent(pi)
+                          .setDefaults(Notification.DEFAULT_ALL);
+
+                      if (Build.VERSION.SDK_INT < 26) {
+                          builder.setPriority(Notification.PRIORITY_HIGH);
+                      }
+
+                      int notifId = (int) (System.currentTimeMillis() & 0x7fffffff);
+                      nm.notify(notifId, builder.build());
+                  } catch (Exception ignored) {}
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/noxalgo/supercharts/MainActivity.java
           package com.noxalgo.supercharts;
 
           import android.app.Activity;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
           import android.os.Build;
           import android.os.Bundle;
           import android.view.View;
           import android.view.Window;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
           import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
 
+          import org.json.JSONArray;
+
           public class MainActivity extends Activity {
+              private static final String ALERT_CHANNEL_ID = AlertMonitorService.ALERT_CHANNEL_ID;
+              public static volatile MainActivity activeInstance = null;
               private WebView webView;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
+                  activeInstance = this;
                   requestWindowFeature(Window.FEATURE_NO_TITLE);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
 
@@ -182,6 +594,8 @@ jobs:
 
                   setContentView(R.layout.activity_main);
                   applyImmersiveFullscreen();
+                  createNotificationChannel();
+                  ensureNotificationPermission();
 
                   webView = findViewById(R.id.webView);
                   WebSettings settings = webView.getSettings();
@@ -196,10 +610,161 @@ jobs:
                   settings.setBuiltInZoomControls(false);
                   settings.setDisplayZoomControls(false);
 
+                  webView.addJavascriptInterface(new NoxAndroidBridge(), "NoxAndroid");
                   webView.setWebViewClient(new WebViewClient());
                   webView.setWebChromeClient(new WebChromeClient());
 
                   webView.loadUrl("file:///android_asset/www/index.html");
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  activeInstance = this;
+                  notifyJsBackgroundTrigger();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (activeInstance == this) activeInstance = null;
+                  super.onDestroy();
+              }
+
+              public static void notifyJsBackgroundTrigger() {
+                  MainActivity act = activeInstance;
+                  if (act != null && act.webView != null) {
+                      act.runOnUiThread(() -> {
+                          try {
+                              act.webView.evaluateJavascript(
+                                  "window.TVUI && window.TVUI.syncFromBackgroundAlerts && window.TVUI.syncFromBackgroundAlerts();",
+                                  null
+                              );
+                          } catch (Exception ignored) {}
+                      });
+                  }
+              }
+
+              private void createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm != null) {
+                          NotificationChannel ch = new NotificationChannel(
+                              ALERT_CHANNEL_ID,
+                              "NoxAlgo Price Alerts",
+                              NotificationManager.IMPORTANCE_HIGH
+                          );
+                          ch.setDescription("Price alert notifications for NoxAlgo charts");
+                          ch.enableVibration(true);
+                          nm.createNotificationChannel(ch);
+                      }
+                  }
+              }
+
+              private void ensureNotificationPermission() {
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 1001);
+                      }
+                  }
+              }
+
+              private void showNativeNotification(String title, String body) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 33 &&
+                          checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                          ensureNotificationPermission();
+                          return;
+                      }
+                      NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                      if (nm == null) return;
+
+                      Intent openIntent = new Intent(this, MainActivity.class);
+                      openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                      PendingIntent pi = PendingIntent.getActivity(
+                          this,
+                          0,
+                          openIntent,
+                          PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                      );
+
+                      Notification.Builder builder = (Build.VERSION.SDK_INT >= 26)
+                          ? new Notification.Builder(this, ALERT_CHANNEL_ID)
+                          : new Notification.Builder(this);
+
+                      builder.setSmallIcon(R.mipmap.ic_launcher)
+                          .setContentTitle(title != null ? title : "NoxAlgo Alert")
+                          .setContentText(body != null ? body : "Price alert triggered")
+                          .setAutoCancel(true)
+                          .setContentIntent(pi)
+                          .setDefaults(Notification.DEFAULT_ALL);
+
+                      if (Build.VERSION.SDK_INT < 26) {
+                          builder.setPriority(Notification.PRIORITY_HIGH);
+                      }
+
+                      int notifId = (int) (System.currentTimeMillis() & 0x7fffffff);
+                      nm.notify(notifId, builder.build());
+                  } catch (Exception ignored) {}
+              }
+
+              private void updateBackgroundService(String alertsJson, String tdApiKey) {
+                  try {
+                      String cleanAlerts = (alertsJson != null && !alertsJson.trim().isEmpty()) ? alertsJson : "[]";
+                      String cleanKey = tdApiKey != null ? tdApiKey.trim() : "";
+
+                      SharedPreferences sp = getSharedPreferences(AlertMonitorService.PREFS_NAME, MODE_PRIVATE);
+                      sp.edit()
+                          .putString(AlertMonitorService.KEY_ALERTS_JSON, cleanAlerts)
+                          .putString(AlertMonitorService.KEY_TD_API_KEY, cleanKey)
+                          .apply();
+
+                      JSONArray arr = new JSONArray(cleanAlerts);
+                      Intent svc = new Intent(this, AlertMonitorService.class);
+                      if (arr.length() > 0) {
+                          if (Build.VERSION.SDK_INT >= 26) {
+                              startForegroundService(svc);
+                          } else {
+                              startService(svc);
+                          }
+                      } else {
+                          stopService(svc);
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              public class NoxAndroidBridge {
+                  @JavascriptInterface
+                  public void requestNotificationPermission() {
+                      runOnUiThread(() -> ensureNotificationPermission());
+                  }
+
+                  @JavascriptInterface
+                  public void showNotification(String title, String body) {
+                      runOnUiThread(() -> showNativeNotification(title, body));
+                  }
+
+                  @JavascriptInterface
+                  public boolean isNotificationAllowed() {
+                      if (Build.VERSION.SDK_INT >= 33) {
+                          return checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+                      }
+                      return true;
+                  }
+
+                  @JavascriptInterface
+                  public void syncBackgroundAlerts(String alertsJson, String tdApiKey) {
+                      runOnUiThread(() -> updateBackgroundService(alertsJson, tdApiKey));
+                  }
+
+                  @JavascriptInterface
+                  public String consumeBackgroundTriggered() {
+                      synchronized (AlertMonitorService.class) {
+                          SharedPreferences sp = getSharedPreferences(AlertMonitorService.PREFS_NAME, MODE_PRIVATE);
+                          String raw = sp.getString(AlertMonitorService.KEY_TRIGGERED_JSON, "[]");
+                          sp.edit().putString(AlertMonitorService.KEY_TRIGGERED_JSON, "[]").apply();
+                          return raw;
+                      }
+                  }
               }
 
               private void applyImmersiveFullscreen() {
@@ -246,7 +811,8 @@ jobs:
             -cp "$ANDROID_JAR" \
             -d build/obj \
             build/gen/com/noxalgo/supercharts/R.java \
-            app/src/main/java/com/noxalgo/supercharts/MainActivity.java
+            app/src/main/java/com/noxalgo/supercharts/MainActivity.java \
+            app/src/main/java/com/noxalgo/supercharts/AlertMonitorService.java
 
           "$BUILD_TOOLS/d8" --lib "$ANDROID_JAR" --min-api 24 --output build/dex $(find build/obj -name "*.class")
 
