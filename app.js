@@ -1,13 +1,11 @@
 /* ============================================================================
-   APP.JS — Supercharts Controller, Long-Press Movable Tool Settings & Color
-            Palette (Persistent Position Save), Color Palette OK Fix, Password
-            Reset + Guest Mode + Verified Gmail & Google Sign-In, All-Chart &
-            Background Price Alerts (Auto-Remove on Hit + Native Mobile
-            Notifications), 35314.png Brand Logo, Side-by-Side Drawings &
-            Notifications Tab, About Page With Sunil Singh Signature, Twelve Data
-            API Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable
-            Wheel Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme
-            Sync, Font Sizes 6 & 8, Multi-Watchlist
+   APP.JS — Supercharts Controller, Bull/Bear Wick & Chart Background Color
+            Settings, Line Angle Snap Button (0°/45°/90°/135°/180°/225°/270°/315°),
+            Long-Press Movable Tool Settings & Color Palette (Persistent Save),
+            Color Palette OK Fix, Password Reset + Guest Mode + Verified Gmail &
+            Google Sign-In, All-Chart & Background Price Alerts, 35314.png Logo,
+            Drawings & Notifications Tab, About Page, Twelve Data API Key
+            Manager, Fullscreen Movable Wheel Bar, Multi-Watchlist
    ============================================================================ */
 
 (function () {
@@ -1511,8 +1509,6 @@
       }
     }, true);
   }
-
-  ensureTwelveDataApiKeyMenuUI();
   function getFullscreenWheelBarElement() {
     const fsSymBtn = document.getElementById('fsSymWheelBtn');
     const fsTfBtn = document.getElementById('fsTfWheelBtn');
@@ -1616,6 +1612,15 @@
     document.getElementById('pickLightThemeCard')?.classList.toggle('active', isLight);
     document.getElementById('pickDarkThemeCard')?.classList.toggle('active', !isLight);
 
+    const bgBtn = document.getElementById('stgChartBgColorBtn');
+    if (bgBtn) {
+      const activeBg = isLight
+        ? (TVStore.settings?.chartBgLight || '#FFFFFF')
+        : (TVStore.settings?.chartBgDark || '#000000');
+      bgBtn.style.background = activeBg;
+      bgBtn.dataset.rgba = activeBg;
+    }
+
     if (applyToCharts) {
       panes.forEach(p => {
         p.applyChartThemeAndGrid();
@@ -1626,17 +1631,32 @@
 
   function ensureCandleColorSettingsUI() {
     const settingsView = document.getElementById('view-settings');
-    if (!settingsView || document.getElementById('candleColorsSettingCard')) return;
+    if (!settingsView) return;
 
+    const existing = document.getElementById('candleColorsSettingCard');
+    if (existing && document.getElementById('stgBullWickColorBtn') && document.getElementById('stgChartBgColorBtn')) {
+      return;
+    }
+    if (existing) existing.remove();
+
+    const isLight = TVStore.theme === 'light';
     const bullCur = TVStore.settings?.bodyBull || '#089981';
     const bearCur = TVStore.settings?.bodyBear || '#F23645';
+    const bullWickCur = TVStore.settings?.wickBull || bullCur;
+    const bearWickCur = TVStore.settings?.wickBear || bearCur;
+    const bgCur = isLight
+      ? (TVStore.settings?.chartBgLight || '#FFFFFF')
+      : (TVStore.settings?.chartBgDark || '#000000');
 
     const card = document.createElement('div');
     card.id = 'candleColorsSettingCard';
     card.className = 'settings-card';
     card.style.cssText = 'padding:12px 14px;margin:10px 14px;border-radius:12px;border:1px solid var(--border-color, #262626);display:flex;flex-direction:column;gap:10px;';
     card.innerHTML = `
-      <div class="sc-title" style="font-weight:700;font-size:13px;">Candles Color</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <div class="sc-title" style="font-weight:700;font-size:13px;margin:0;">Candles, Wicks &amp; Background</div>
+        <button type="button" id="stgResetChartColorsBtn" class="obj-btn" style="padding:3px 8px;font-size:10px;">Reset</button>
+      </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
         <span style="font-size:12px;">Bull Candle</span>
         <button type="button" id="stgBullCandleColorBtn" class="tv-swatch-btn" data-rgba="${bullCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bullCur};"></button>
@@ -1645,26 +1665,29 @@
         <span style="font-size:12px;">Bear Candle</span>
         <button type="button" id="stgBearCandleColorBtn" class="tv-swatch-btn" data-rgba="${bearCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bearCur};"></button>
       </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:12px;">Bull Wick</span>
+        <button type="button" id="stgBullWickColorBtn" class="tv-swatch-btn" data-rgba="${bullWickCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bullWickCur};"></button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:12px;">Bear Wick</span>
+        <button type="button" id="stgBearWickColorBtn" class="tv-swatch-btn" data-rgba="${bearWickCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bearWickCur};"></button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+        <span style="font-size:12px;">Chart Background</span>
+        <button type="button" id="stgChartBgColorBtn" class="tv-swatch-btn" data-rgba="${bgCur}" style="width:28px;height:28px;border-radius:6px;border:1px solid #555;background:${bgCur};"></button>
+      </div>
     `;
 
     const scrollArea = settingsView.querySelector('.tv-menu-scroll') || settingsView;
     scrollArea.appendChild(card);
 
-    const applyCandleColorChange = (side, rgba) => {
-      TVStore.settings = TVStore.settings || {};
-      if (side === 'bull') {
-        TVStore.settings.bodyBull = rgba;
-        TVStore.settings.wickBull = rgba;
-        TVStore.settings.borderBull = rgba;
-      } else {
-        TVStore.settings.bodyBear = rgba;
-        TVStore.settings.wickBear = rgba;
-        TVStore.settings.borderBear = rgba;
-      }
+    const refreshAllChartsAppearance = (rebuildTheme = false) => {
       TVStore.saveSettings?.();
       panes.forEach(p => {
         if (!p.el.classList.contains('hidden')) {
-          p.applySeriesStyle();
+          if (rebuildTheme) p.applyChartThemeAndGrid();
+          else p.applySeriesStyle();
           p.scheduleOverlayDraw();
         }
       });
@@ -1673,15 +1696,69 @@
     document.getElementById('stgBullCandleColorBtn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openColorPalette(e.currentTarget, TVStore.settings?.bodyBull || '#089981', (rgba) => {
-        applyCandleColorChange('bull', rgba);
+        TVStore.settings = TVStore.settings || {};
+        TVStore.settings.bodyBull = rgba;
+        TVStore.settings.borderBull = rgba;
+        refreshAllChartsAppearance(false);
       });
     });
 
     document.getElementById('stgBearCandleColorBtn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       openColorPalette(e.currentTarget, TVStore.settings?.bodyBear || '#F23645', (rgba) => {
-        applyCandleColorChange('bear', rgba);
+        TVStore.settings = TVStore.settings || {};
+        TVStore.settings.bodyBear = rgba;
+        TVStore.settings.borderBear = rgba;
+        refreshAllChartsAppearance(false);
       });
+    });
+
+    document.getElementById('stgBullWickColorBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openColorPalette(e.currentTarget, TVStore.settings?.wickBull || TVStore.settings?.bodyBull || '#089981', (rgba) => {
+        TVStore.settings = TVStore.settings || {};
+        TVStore.settings.wickBull = rgba;
+        refreshAllChartsAppearance(false);
+      });
+    });
+
+    document.getElementById('stgBearWickColorBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openColorPalette(e.currentTarget, TVStore.settings?.wickBear || TVStore.settings?.bodyBear || '#F23645', (rgba) => {
+        TVStore.settings = TVStore.settings || {};
+        TVStore.settings.wickBear = rgba;
+        refreshAllChartsAppearance(false);
+      });
+    });
+
+    document.getElementById('stgChartBgColorBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const lightNow = TVStore.theme === 'light';
+      const curBg = lightNow
+        ? (TVStore.settings?.chartBgLight || '#FFFFFF')
+        : (TVStore.settings?.chartBgDark || '#000000');
+      openColorPalette(e.currentTarget, curBg, (rgba) => {
+        TVStore.settings = TVStore.settings || {};
+        if (TVStore.theme === 'light') TVStore.settings.chartBgLight = rgba;
+        else TVStore.settings.chartBgDark = rgba;
+        refreshAllChartsAppearance(true);
+      });
+    });
+
+    document.getElementById('stgResetChartColorsBtn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      TVStore.settings = TVStore.settings || {};
+      TVStore.settings.bodyBull = '#089981';
+      TVStore.settings.borderBull = '#089981';
+      TVStore.settings.wickBull = '#089981';
+      TVStore.settings.bodyBear = '#F23645';
+      TVStore.settings.borderBear = '#F23645';
+      TVStore.settings.wickBear = '#F23645';
+      delete TVStore.settings.chartBgDark;
+      delete TVStore.settings.chartBgLight;
+      ensureCandleColorSettingsUI();
+      refreshAllChartsAppearance(true);
+      showToast('Chart colors reset to default');
     });
   }
 
@@ -2646,6 +2723,91 @@
   if (saveTplNameModal) saveTplNameModal.style.zIndex = '220';
   if (toolTplPopover) toolTplPopover.style.zIndex = '215';
 
+  /* --------------------------------------------------------------------------
+     LINE ANGLE SNAP BUTTON IN FLOATING TOOL SETTINGS BAR (0°, 45°, 90°, 135°,
+     180°, 225°, 270°, 315° — SNAPS TO NEAREST / NEXT CLEAN ANGLE ON CLICK)
+     -------------------------------------------------------------------------- */
+  const ANGLE_SNAP_TOOLS = new Set([
+    'trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel'
+  ]);
+  const SNAP_ANGLES_DEG = [0, 45, 90, 135, 180, 225, 270, 315];
+
+  function snapSelectedLineAngle() {
+    const p = activePane();
+    const d = p?.drawings?.find(x => x.id === p.selectedDrawingId);
+    if (!d || !ANGLE_SNAP_TOOLS.has(d.type)) return;
+
+    const pts = p.getDrawingPointsPx(d);
+    if (pts.x1 == null || !isFinite(pts.x1)) return;
+
+    const dx = (pts.x2 ?? pts.x1) - pts.x1;
+    const dy = (pts.y2 ?? pts.y1) - pts.y1;
+    const len = Math.max(48, Math.hypot(dx, dy));
+
+    // Screen angle in degrees (0 = right, 90 = up, 180 = left, 270 = down)
+    let curDeg = (Math.atan2(-dy, dx) * 180) / Math.PI;
+    if (curDeg < 0) curDeg += 360;
+
+    // Find nearest angle in SNAP_ANGLES_DEG; if already within 2 deg, advance to next snap angle
+    let bestDeg = SNAP_ANGLES_DEG[0];
+    let minDiff = 999;
+    SNAP_ANGLES_DEG.forEach((deg) => {
+      const diff = Math.min(Math.abs(curDeg - deg), 360 - Math.abs(curDeg - deg));
+      if (diff < minDiff) {
+        minDiff = diff;
+        bestDeg = deg;
+      }
+    });
+
+    if (minDiff <= 2.5) {
+      const idx = SNAP_ANGLES_DEG.indexOf(bestDeg);
+      bestDeg = SNAP_ANGLES_DEG[(idx + 1) % SNAP_ANGLES_DEG.length];
+    }
+
+    const rad = (bestDeg * Math.PI) / 180;
+    const targetX2 = pts.x1 + Math.cos(rad) * len;
+    const targetY2 = pts.y1 - Math.sin(rad) * len;
+
+    const beforeArr = JSON.parse(JSON.stringify(p.drawings));
+    const newAnc2 = p.screenToAnchor(targetX2, targetY2);
+    d.x2 = newAnc2.nx;
+    d.y2 = newAnc2.ny;
+    d.p2 = newAnc2.price;
+    d.t2 = newAnc2.time;
+    d.fb2 = newAnc2.futureBars;
+
+    TVHistory?.saveBefore(p, beforeArr);
+    p.saveDrawings();
+    p.scheduleOverlayDraw();
+    showToast(`Angle: ${bestDeg}°`);
+  }
+
+  function ensureLineAngleButtonInBar() {
+    if (!objEditBar) return null;
+    let btn = document.getElementById('objAngleSnapBtn');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'objAngleSnapBtn';
+      btn.className = 'tv-bar-icon-btn';
+      btn.title = 'Snap Line Angle (90°, 135°, 180°, 225°, 270°)';
+      btn.innerHTML = `<svg viewBox="0 0 24 24"><polyline points="5 19 5 5 19 19"/><path d="M5 12a7 7 0 0 1 5 2"/></svg>`;
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        snapSelectedLineAngle();
+      };
+      const dashBtn = document.getElementById('objDashQuickBtn');
+      if (dashBtn && dashBtn.parentNode === objEditBar) {
+        dashBtn.parentNode.insertBefore(btn, dashBtn.nextSibling);
+      } else {
+        objEditBar.appendChild(btn);
+      }
+    }
+    return btn;
+  }
+
+  ensureLineAngleButtonInBar();
+
   let pendingTemplateSnapshot = null;
   let pendingTemplateToolType = null;
   let currentTplMenuToolType = 'trend';
@@ -2926,6 +3088,10 @@
       p.syncOverlayInteractivity(); updateMenuProfileStats(); return;
     }
     objEditBar?.classList.add('show'); p.syncOverlayInteractivity();
+    const angleBtn = ensureLineAngleButtonInBar();
+    if (angleBtn) {
+      angleBtn.style.display = ANGLE_SNAP_TOOLS.has(d.type) ? 'inline-flex' : 'none';
+    }
     const isPos = d.type === 'long' || d.type === 'short';
     const strokeCol = isPos ? (d.tpColor || TVStore.lastPosTpColor) : (d.color || TVStore.lastToolColor);
     const fillCol = isPos ? (d.slColor || TVStore.lastPosSlColor) : (d.fillColor || TVStore.lastToolFill);
@@ -4404,7 +4570,7 @@
 
   window.addEventListener('click', (e) => {
     if (e.target.closest('#cpConfirmOkBtn')) return;
-    if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn')) {
+    if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn, #stgBullWickColorBtn, #stgBearWickColorBtn, #stgChartBgColorBtn')) {
       if (palettePopover?.classList.contains('open')) closePalettePopoverCleanly();
     }
     if (!e.target.closest('#toolTemplatesPopover, #objTemplatesBtn, #deBottomDotsBtn, [data-del-ttpl], [data-move-ttpl], .tool-tpl-item')) toolTplPopover?.classList.remove('open');
