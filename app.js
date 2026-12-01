@@ -1,11 +1,12 @@
 /* ============================================================================
-   APP.JS — Supercharts Controller, Guest Mode + Verified Gmail & Google Sign-In,
-            All-Chart & Background Price Alerts (Auto-Remove on Hit + Native
-            Mobile Notifications), 35314.png Brand Logo, Side-by-Side Drawings &
-            Notifications Tab, About Page With Sunil Singh Signature, Twelve Data
-            API Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable
-            Wheel Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme
-            Sync, Font Sizes 6 & 8, Color Palette OK Lock & Multi-Watchlist
+   APP.JS — Supercharts Controller, Password Reset + Guest Mode + Verified
+            Gmail & Google Sign-In, All-Chart & Background Price Alerts
+            (Auto-Remove on Hit + Native Mobile Notifications), 35314.png Brand
+            Logo, Side-by-Side Drawings & Notifications Tab, About Page With
+            Sunil Singh Signature, Twelve Data API Key Manager, Front-of-Screen
+            Layer Guard, Fullscreen Movable Wheel Bar (Portrait & Landscape
+            Saved), Multi-Chart Grid & Theme Sync, Font Sizes 6 & 8, Color
+            Palette OK Lock & Multi-Watchlist
    ============================================================================ */
 
 (function () {
@@ -404,7 +405,10 @@
     const authScreen = document.getElementById('authScreen');
     const appShell = document.getElementById('appShell');
     const errBox = document.getElementById('authErrorBox');
+    const successBox = document.getElementById('authSuccessBox');
     const submitBtn = document.getElementById('authSubmitBtn');
+    const forgotRow = document.getElementById('forgotPasswordRow');
+    const forgotBtn = document.getElementById('forgotPasswordBtn');
 
     document.querySelectorAll('.auth-tab').forEach(tab => {
       tab.onclick = () => {
@@ -412,20 +416,66 @@
         tab.classList.add('active');
         authMode = tab.dataset.authMode;
         document.getElementById('nameFieldWrap')?.classList.toggle('hidden', authMode !== 'signup');
+        forgotRow?.classList.toggle('hidden', authMode !== 'login');
         if (submitBtn) {
           submitBtn.textContent = authMode === 'signup'
             ? 'Create Account & Send Gmail Verification'
             : 'Sign In with Verified Gmail';
         }
         errBox?.classList.add('hidden');
+        successBox?.classList.add('hidden');
       };
     });
+
+    if (forgotBtn) {
+      forgotBtn.onclick = async () => {
+        errBox?.classList.add('hidden');
+        successBox?.classList.add('hidden');
+
+        const email = (document.getElementById('authEmail')?.value || '').trim().toLowerCase();
+        if (!isGenuineGmail(email)) {
+          if (errBox) {
+            errBox.textContent = 'Enter your valid @gmail.com ID above first, then tap Forgot Password.';
+            errBox.classList.remove('hidden');
+          }
+          document.getElementById('authEmail')?.focus();
+          return;
+        }
+        if (!TVFirebase?.auth) {
+          if (errBox) {
+            errBox.textContent = 'Firebase Auth SDK failed to load.';
+            errBox.classList.remove('hidden');
+          }
+          return;
+        }
+
+        forgotBtn.disabled = true;
+        forgotBtn.textContent = 'Sending reset link...';
+        try {
+          await TVFirebase.auth.sendPasswordResetEmail(email);
+          if (successBox) {
+            successBox.textContent = `Password reset link sent to ${email}. Check your Gmail inbox (and Spam folder) to reset your password.`;
+            successBox.classList.remove('hidden');
+          }
+          showToast('Password reset link sent to Gmail');
+        } catch (err) {
+          if (errBox) {
+            errBox.textContent = err?.message || 'Could not send password reset email.';
+            errBox.classList.remove('hidden');
+          }
+        } finally {
+          forgotBtn.disabled = false;
+          forgotBtn.textContent = 'Forgot Password?';
+        }
+      };
+    }
 
     const gmailForm = document.getElementById('gmailAuthForm');
     if (gmailForm) {
       gmailForm.onsubmit = async (e) => {
         e.preventDefault();
         errBox?.classList.add('hidden');
+        successBox?.classList.add('hidden');
 
         const email = (document.getElementById('authEmail')?.value || '').trim().toLowerCase();
         const pass = document.getElementById('authPassword')?.value || '';
@@ -477,6 +527,7 @@
     if (googleBtn) {
       googleBtn.onclick = async () => {
         errBox?.classList.add('hidden');
+        successBox?.classList.add('hidden');
         if (!TVFirebase?.auth || !TVFirebase?.googleProvider) {
           if (errBox) { errBox.textContent = 'Google Sign-In unavailable. Use @gmail.com above or Continue as Guest.'; errBox.classList.remove('hidden'); }
           return;
@@ -533,6 +584,7 @@
     if (guestBtn) {
       guestBtn.onclick = async () => {
         errBox?.classList.add('hidden');
+        successBox?.classList.add('hidden');
         await unlockGuestWorkspace();
         showToast('Opened in Guest Mode');
       };
@@ -766,7 +818,6 @@
     } catch (_) {}
   }
 
-  // Wrap TVStore.setDrawings so any alert line add/move/edit/delete syncs to Android background automatically
   if (typeof TVStore.setDrawings === 'function' && !TVStore._alertHooked) {
     const origSetDrawings = TVStore.setDrawings.bind(TVStore);
     TVStore.setDrawings = function (sym, arr) {
@@ -2577,7 +2628,7 @@
     tplListContainer.addEventListener('click', (e) => {
       e.stopPropagation(); e.stopImmediatePropagation();
       const delBtn = e.target.closest('[data-del-ttpl]');
-            if (delBtn) { deleteTemplateReliable(currentTplMenuToolType, decodeURIComponent(delBtn.dataset.delTtpl)); return; }
+      if (delBtn) { deleteTemplateReliable(currentTplMenuToolType, decodeURIComponent(delBtn.dataset.delTtpl)); return; }
       const moveBtn = e.target.closest('[data-move-ttpl]');
       if (moveBtn) { if (!moveBtn.disabled) moveTemplatePosition(currentTplMenuToolType, decodeURIComponent(moveBtn.dataset.moveTtpl), Number(moveBtn.dataset.delta || 0)); return; }
       const applyTarget = e.target.closest('[data-apply-ttpl]');
@@ -2845,7 +2896,6 @@
       updateObjectEditBar(); p.scheduleOverlayDraw();
     };
   }
-
   let draftEditLineCol = '#2962FF', draftEditFillCol = 'rgba(41, 98, 255, 0.2)', draftEditTextCol = '#D1D4DC';
   let draftPosTpCol = 'rgba(8, 153, 129, 0.25)', draftPosSlCol = 'rgba(242, 54, 69, 0.25)';
   let draftTextBold = true, draftTextItalic = false;
