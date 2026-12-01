@@ -1,12 +1,14 @@
 /* ============================================================================
    CHART.JS — TradingView Lightweight Charts Engine + No Attribution Logo +
-              Zero-Shift Tool Placement + Instant Zero-Lag Zoom Sync +
-              Smooth Free-Drag Move (Aage-Piche & Upar-Neeche) +
-              India Time (IST UTC+5:30) + Official OHLC Candle Sync +
-              Instant Alert Line Registration & Candle Hit Check + Tap-Only
-              Price Badge on Alert Lines + Unlimited Left-Scroll History
-              Pagination + Zero Weekend/Flat Candle Guard + Exact Candle-Center
-              Time Lock Across All Timeframes + Zoom-Scaled Text (Sizes 6 & 8)
+              Exact Multi-Timeframe Candle-Lock (5m/15m/1h/4h/1D Zero Drift) +
+              Custom Chart Background & Bull/Bear Wick Colors +
+              TradingView Crosshair (Small Center Dot + Black Time & Price
+              Boxes on Placement AND Handle Drag) + Tap-Only Blue Price &
+              Time Axis Badges for All Selected Tools + Unified Live Price &
+              Countdown Badge (Bull/Bear) + True Edge-to-Edge Text Alignment +
+              TradingView Long/Short Position (Strict Entry-Price Trigger,
+              Full-Width Horizontal Highlight, Zero Highlight/Dotted Line
+              When Untouched) + Smooth Free-Drag Move
    ============================================================================ */
 
 (function () {
@@ -16,6 +18,7 @@
 
   const IST_OFFSET_SEC = 19800; // UTC + 5:30 (India Standard Time)
   const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
   function pad2(n) {
     return String(n).padStart(2, '0');
@@ -27,6 +30,7 @@
         year: time.year,
         monthIdx: Math.max(0, (time.month || 1) - 1),
         day: time.day || 1,
+        dayOfWeek: 0,
         hours: 0,
         minutes: 0,
         seconds: 0
@@ -37,6 +41,7 @@
       year: d.getUTCFullYear(),
       monthIdx: d.getUTCMonth(),
       day: d.getUTCDate(),
+      dayOfWeek: d.getUTCDay(),
       hours: d.getUTCHours(),
       minutes: d.getUTCMinutes(),
       seconds: d.getUTCSeconds()
@@ -55,7 +60,8 @@
   function formatISTCrosshairTime(time) {
     const p = toISTParts(time);
     const yr = String(p.year).slice(-2);
-    return `${pad2(p.day)} ${MONTHS_SHORT[p.monthIdx] || ''} '${yr}  ${pad2(p.hours)}:${pad2(p.minutes)}`;
+    const dow = DAYS_SHORT[p.dayOfWeek] || '';
+    return `${dow} ${pad2(p.day)} ${MONTHS_SHORT[p.monthIdx] || ''} '${yr}  ${pad2(p.hours)}:${pad2(p.minutes)}`;
   }
 
   const SINGLE_PT_TOOLS = new Set([
@@ -107,6 +113,7 @@
       pane.draftDrawing = null;
       pane.activeMultiDrawing = null;
       pane.crosshairPos = null;
+      pane.handleDragPos = null;
       TVStore.setDrawings(pane.sym, pane.drawings);
       window.TVUI?.setActiveTool?.('cursor');
       window.TVUI?.updateObjectEditBar?.();
@@ -129,6 +136,7 @@
       pane.draftDrawing = null;
       pane.activeMultiDrawing = null;
       pane.crosshairPos = null;
+      pane.handleDragPos = null;
       TVStore.setDrawings(pane.sym, pane.drawings);
       window.TVUI?.setActiveTool?.('cursor');
       window.TVUI?.updateObjectEditBar?.();
@@ -140,7 +148,7 @@
 
   window.TVHistory = TVHistory;
 
-  function extractAlpha(colorStr, fallback = 0.25) {
+  function extractAlpha(colorStr, fallback = 0.2) {
     if (!colorStr) return fallback;
     const m = colorStr.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
     if (m && m[4] !== undefined) return Number(m[4]);
@@ -148,7 +156,7 @@
   }
 
   function applyColorWithAlpha(colorStr, alphaVal) {
-    const a = Math.max(0.04, Math.min(0.95, Number(alphaVal) || 0.25));
+    const a = Math.max(0.04, Math.min(0.95, Number(alphaVal) || 0.2));
     if (!colorStr) return `rgba(41, 98, 255, ${a.toFixed(2)})`;
     if (colorStr.startsWith('#')) {
       const clean = colorStr.replace('#', '');
@@ -197,6 +205,15 @@
     return pos.x;
   }
 
+  function getActiveChartBgColor() {
+    const isLight = TVStore.theme === 'light';
+    const customBg = isLight
+      ? (TVStore.settings?.chartBgLight || '').trim()
+      : (TVStore.settings?.chartBgDark || '').trim();
+    if (customBg) return customBg;
+    return isLight ? '#FFFFFF' : '#000000';
+  }
+
   class SuperChartPane {
     constructor(id, defaultSym, defaultTf) {
       this.id = id;
@@ -219,6 +236,7 @@
       this.selectedDrawingId = null;
 
       this.crosshairPos = null;
+      this.handleDragPos = null;
       this.placementStep = 0;
 
       this.replayActive = false;
@@ -368,6 +386,7 @@
       this._lastSizedW = w;
       this._lastSizedH = h;
       const isLight = TVStore.theme === 'light';
+      const bgColor = getActiveChartBgColor();
       const gridCol = TVStore.settings.showGrid !== false
         ? (isLight ? '#F0F3FA' : '#161A25')
         : 'rgba(0, 0, 0, 0)';
@@ -380,7 +399,7 @@
           timeFormatter: formatISTCrosshairTime
         },
         layout: {
-          background: { type: 'solid', color: isLight ? '#FFFFFF' : '#000000' },
+          background: { type: 'solid', color: bgColor },
           textColor: '#787B86',
           fontSize: 11,
           attributionLogo: false
@@ -394,12 +413,14 @@
           vertLine: {
             style: window.LightweightCharts.LineStyle.Dashed,
             color: '#787B86',
-            width: 1
+            width: 1,
+            labelBackgroundColor: '#131313'
           },
           horzLine: {
             style: window.LightweightCharts.LineStyle.Dashed,
             color: '#787B86',
-            width: 1
+            width: 1,
+            labelBackgroundColor: '#131313'
           }
         },
         rightPriceScale: {
@@ -511,6 +532,8 @@
       const meta = TVStore.getSymMeta(this.sym);
       const bullCol = stg.bodyBull || '#089981';
       const bearCol = stg.bodyBear || '#F23645';
+      const wickBullCol = stg.wickBull || bullCol;
+      const wickBearCol = stg.wickBear || bearCol;
       const priceFormat = {
         type: 'price',
         precision: meta.prec,
@@ -523,6 +546,8 @@
         this.mainSeries = this.chart.addLineSeries({
           color: '#2962FF',
           lineWidth: 2,
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       } else if (style === 'area') {
@@ -531,6 +556,8 @@
           topColor: 'rgba(41, 98, 255, 0.32)',
           bottomColor: 'rgba(41, 98, 255, 0.02)',
           lineWidth: 2,
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       } else if (style === 'baseline') {
@@ -543,12 +570,16 @@
           bottomLineColor: bearCol,
           bottomFillColor1: 'rgba(242, 54, 69, 0.04)',
           bottomFillColor2: 'rgba(242, 54, 69, 0.28)',
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       } else if (style === 'bars') {
         this.mainSeries = this.chart.addBarSeries({
           upColor: bullCol,
           downColor: bearCol,
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       } else if (style === 'hollow') {
@@ -559,8 +590,10 @@
           borderUpColor: stg.borderBull || bullCol,
           borderDownColor: stg.borderBear || bearCol,
           wickVisible: stg.wickEnabled !== false,
-          wickUpColor: stg.wickBull || bullCol,
-          wickDownColor: stg.wickBear || bearCol,
+          wickUpColor: wickBullCol,
+          wickDownColor: wickBearCol,
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       } else {
@@ -571,8 +604,10 @@
           borderUpColor: stg.borderBull || bullCol,
           borderDownColor: stg.borderBear || bearCol,
           wickVisible: stg.wickEnabled !== false,
-          wickUpColor: stg.wickBull || bullCol,
-          wickDownColor: stg.wickBear || bearCol,
+          wickUpColor: wickBullCol,
+          wickDownColor: wickBearCol,
+          lastValueVisible: false,
+          priceLineVisible: true,
           priceFormat
         });
       }
@@ -609,13 +644,17 @@
     applyChartThemeAndGrid() {
       if (!this.chart) return;
       const isLight = TVStore.theme === 'light';
+      const bgColor = getActiveChartBgColor();
       const gridCol = TVStore.settings.showGrid !== false
         ? (isLight ? '#F0F3FA' : '#161A25')
         : 'rgba(0, 0, 0, 0)';
 
+      if (this.el) this.el.style.background = bgColor;
+      if (this.hostEl) this.hostEl.style.background = bgColor;
+
       this.chart.applyOptions({
         layout: {
-          background: { type: 'solid', color: isLight ? '#FFFFFF' : '#000000' },
+          background: { type: 'solid', color: bgColor },
           textColor: '#787B86',
           attributionLogo: false
         },
@@ -916,23 +955,22 @@
         const lastBar = this.bars[lastIdx];
 
         if (rawTime > lastBar.time) {
-          const extraBars = (rawTime - lastBar.time) / stepSec;
+          const extraBars = Math.round((rawTime - lastBar.time) / stepSec);
           const lx = ts.logicalToCoordinate(lastIdx + extraBars);
           if (lx !== null && isFinite(lx)) sx = lx;
         } else if (rawTime < firstBar.time) {
-          const pastBars = (rawTime - firstBar.time) / stepSec;
+          const pastBars = Math.round((rawTime - firstBar.time) / stepSec);
           const lx = ts.logicalToCoordinate(pastBars);
           if (lx !== null && isFinite(lx)) sx = lx;
         } else {
           const idx = this.findNearestBarIndex(rawTime);
           const bar = this.bars[idx];
-          const barOffset = (rawTime - bar.time) / stepSec;
-          const lx = ts.logicalToCoordinate(idx + barOffset);
-          if (lx !== null && isFinite(lx)) {
-            sx = lx;
+          const px = ts.timeToCoordinate(bar.time);
+          if (px !== null && isFinite(px)) {
+            sx = px;
           } else {
-            const px = ts.timeToCoordinate(bar.time);
-            if (px !== null && isFinite(px)) sx = px;
+            const lx = ts.logicalToCoordinate(idx);
+            if (lx !== null && isFinite(lx)) sx = lx;
           }
         }
       }
@@ -991,55 +1029,118 @@
 
       const lastBar = this.bars.length ? this.bars[this.bars.length - 1] : null;
       const rawLastPx = (lastBar && this.chart) ? this.chart.timeScale().logicalToCoordinate(this.bars.length - 1) : null;
-      const liveCandleX = (rawLastPx !== null && isFinite(rawLastPx))
-        ? Math.max(minBoxEndX, Math.min(plannedEndX, rawLastPx))
-        : plannedEndX;
+      const lastCandleX = (rawLastPx !== null && isFinite(rawLastPx)) ? rawLastPx : startX;
 
+      const startTime = d.t1 != null ? Number(d.t1) : null;
+      const isFutureOnly = Boolean(
+        !this.bars.length ||
+        (lastBar && (
+          (startTime != null && startTime > lastBar.time) ||
+          (rawLastPx !== null && isFinite(rawLastPx) && startX > rawLastPx + 2)
+        ))
+      );
+
+      if (isFutureOnly || !this.chart || !this.mainSeries || entryPx <= 0) {
+        return {
+          isLong,
+          entryPx,
+          tpPx,
+          slPx,
+          startX,
+          plannedEndX,
+          isFutureOnly: true,
+          hasActiveHighlight: false,
+          activeSide: null,
+          hitSide: null,
+          dottedEndX: startX,
+          dottedEndY: fallbackY2,
+          highlightEndX: startX
+        };
+      }
+
+      const effStartTime = startTime != null ? startTime : this.bars[Math.max(0, this.bars.length - 12)].time;
+      const startIdx = this.findNearestBarIndex(effStartTime);
+
+      let entryTriggered = false;
+      let lastInsideBar = null;
+      let lastInsideX = startX;
       let hitSide = null;
       let hitX = plannedEndX;
       let hitPrice = isLong ? tpPx : slPx;
 
-      if (this.bars.length > 0 && this.chart && this.mainSeries && entryPx > 0) {
-        const startTime = d.t1 != null ? Number(d.t1) : this.bars[Math.max(0, this.bars.length - 12)].time;
-        const startIdx = this.findNearestBarIndex(startTime);
+      for (let i = Math.max(0, startIdx); i < this.bars.length; i++) {
+        const b = this.bars[i];
+        if (b.time < effStartTime && i !== startIdx) continue;
 
-        for (let i = Math.max(0, startIdx); i < this.bars.length; i++) {
-          const b = this.bars[i];
-          if (b.time < startTime && i !== startIdx) continue;
+        const bx = this.chart.timeScale().logicalToCoordinate(i);
+        if (bx !== null && isFinite(bx) && bx > plannedEndX + 1) {
+          break;
+        }
 
-          const tpHit = isLong ? (b.high >= tpPx) : (b.low <= tpPx);
-          const slHit = isLong ? (b.low <= slPx) : (b.high >= slPx);
-
-          if (tpHit || slHit) {
-            if (tpHit && slHit) {
-              hitSide = Math.abs(b.open - tpPx) <= Math.abs(b.open - slPx) ? 'TP' : 'SL';
-            } else {
-              hitSide = tpHit ? 'TP' : 'SL';
-            }
-            hitPrice = hitSide === 'TP' ? tpPx : slPx;
-            const bx = this.chart.timeScale().logicalToCoordinate(i);
-            if (bx !== null && isFinite(bx)) {
-              hitX = Math.max(minBoxEndX, Math.min(plannedEndX, bx));
-            }
-            break;
+        if (!entryTriggered) {
+          if (b.low <= entryPx && b.high >= entryPx) {
+            entryTriggered = true;
+          } else {
+            continue;
           }
+        }
+
+        lastInsideBar = b;
+        if (bx !== null && isFinite(bx)) {
+          lastInsideX = Math.max(minBoxEndX, Math.min(plannedEndX, bx));
+        }
+
+        const tpHit = isLong ? (b.high >= tpPx) : (b.low <= tpPx);
+        const slHit = isLong ? (b.low <= slPx) : (b.high >= slPx);
+
+        if (tpHit || slHit) {
+          if (tpHit && slHit) {
+            hitSide = Math.abs(b.open - tpPx) <= Math.abs(b.open - slPx) ? 'TP' : 'SL';
+          } else {
+            hitSide = tpHit ? 'TP' : 'SL';
+          }
+          hitPrice = hitSide === 'TP' ? tpPx : slPx;
+          if (bx !== null && isFinite(bx)) {
+            hitX = Math.max(minBoxEndX, Math.min(plannedEndX, bx));
+          }
+          break;
         }
       }
 
+      if (!entryTriggered) {
+        return {
+          isLong,
+          entryPx,
+          tpPx,
+          slPx,
+          startX,
+          plannedEndX,
+          isFutureOnly: true,
+          hasActiveHighlight: false,
+          activeSide: null,
+          hitSide: null,
+          dottedEndX: startX,
+          dottedEndY: fallbackY2,
+          highlightEndX: startX
+        };
+      }
+
+      const refBar = lastInsideBar || lastBar;
       let activeSide = hitSide;
-      if (!activeSide && lastBar) {
+      if (!activeSide && refBar) {
         activeSide = isLong
-          ? (lastBar.close >= entryPx ? 'TP' : 'SL')
-          : (lastBar.close <= entryPx ? 'TP' : 'SL');
+          ? (refBar.close >= entryPx ? 'TP' : 'SL')
+          : (refBar.close <= entryPx ? 'TP' : 'SL');
       }
       if (!activeSide) activeSide = 'TP';
 
+      const liveCandleX = Math.max(minBoxEndX, Math.min(plannedEndX, Math.min(lastCandleX, lastInsideX)));
       const clampedEndX = Math.max(minBoxEndX, Math.min(plannedEndX, hitSide ? hitX : liveCandleX));
-      const highlightWidth = Math.max(4, clampedEndX - startX);
+      const highlightEndX = hitSide ? clampedEndX : plannedEndX;
 
       const dottedPrice = hitSide
         ? hitPrice
-        : (lastBar ? lastBar.close : (this.mainSeries?.coordinateToPrice(fallbackY2) ?? entryPx));
+        : (refBar ? refBar.close : entryPx);
       const rawDottedY = (this.mainSeries && isFinite(dottedPrice))
         ? (this.mainSeries.priceToCoordinate(dottedPrice) ?? fallbackY2)
         : fallbackY2;
@@ -1055,11 +1156,13 @@
         slPx,
         startX,
         plannedEndX,
-        highlightWidth,
+        isFutureOnly: false,
+        hasActiveHighlight: true,
         activeSide,
         hitSide,
         dottedEndX: clampedEndX,
-        dottedEndY
+        dottedEndY,
+        highlightEndX
       };
     }
 
@@ -1081,32 +1184,48 @@
       const dy = y2 - y1;
       const angle = Math.atan2(dy, dx);
 
-      let anchorX = (x1 + x2) / 2;
-      let anchorY = (y1 + y2) / 2;
-      if (hAlign === 'left') {
-        anchorX = x1 + dx * 0.22;
-        anchorY = y1 + dy * 0.22;
-      } else if (hAlign === 'right') {
-        anchorX = x1 + dx * 0.78;
-        anchorY = y1 + dy * 0.78;
+      let leftPt = { x: x1, y: y1 };
+      let rightPt = { x: x2, y: y2 };
+      if (x2 < x1) {
+        leftPt = { x: x2, y: y2 };
+        rightPt = { x: x1, y: y1 };
       }
 
-      const perpOffset = vAlign === 'top' ? -(fs * 0.45) : (vAlign === 'bottom' ? (fs * 0.45) : 0);
+      let anchorX = (x1 + x2) / 2;
+      let anchorY = (y1 + y2) / 2;
+      let textAlignMode = 'center';
+
+      if (hAlign === 'left') {
+        anchorX = leftPt.x;
+        anchorY = leftPt.y;
+        textAlignMode = 'left';
+      } else if (hAlign === 'right') {
+        anchorX = rightPt.x;
+        anchorY = rightPt.y;
+        textAlignMode = 'right';
+      }
+
+      const perpOffset = vAlign === 'top' ? -(fs * 0.55) : (vAlign === 'bottom' ? (fs * 0.55) : 0);
       const nx = -Math.sin(angle);
       const ny = Math.cos(angle);
       const textCx = anchorX + nx * perpOffset;
       const textCy = anchorY + ny * perpOffset;
 
       if (hasText && vAlign === 'middle') {
-        const textW = ctx.measureText(d.text).width + Math.max(4, fs * 0.35);
+        const measuredW = ctx.measureText(d.text).width;
+        const textW = measuredW + Math.max(4, fs * 0.3);
         const textH = fs + 2;
         const plot = this.getPlotBounds();
+        let rectOffsetX = -textW / 2;
+        if (hAlign === 'left') rectOffsetX = 0;
+        else if (hAlign === 'right') rectOffsetX = -textW;
+
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, 0, plot.right, plot.bottom);
         ctx.translate(textCx, textCy);
         ctx.rotate(angle);
-        ctx.rect(-textW / 2, -textH / 2, textW, textH);
+        ctx.rect(rectOffsetX, -textH / 2, textW, textH);
         ctx.clip('evenodd');
 
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1130,10 +1249,18 @@
         ctx.fillStyle = txtCol;
         ctx.translate(textCx, textCy);
         let drawAngle = angle;
-        if (drawAngle > Math.PI / 2) drawAngle -= Math.PI;
-        if (drawAngle < -Math.PI / 2) drawAngle += Math.PI;
+        let finalAlign = textAlignMode;
+        if (drawAngle > Math.PI / 2) {
+          drawAngle -= Math.PI;
+          if (finalAlign === 'left') finalAlign = 'right';
+          else if (finalAlign === 'right') finalAlign = 'left';
+        } else if (drawAngle < -Math.PI / 2) {
+          drawAngle += Math.PI;
+          if (finalAlign === 'left') finalAlign = 'right';
+          else if (finalAlign === 'right') finalAlign = 'left';
+        }
         ctx.rotate(drawAngle);
-        ctx.textAlign = 'center';
+        ctx.textAlign = finalAlign;
         ctx.textBaseline = 'middle';
         ctx.fillText(d.text, 0, 0);
         ctx.restore();
@@ -1150,7 +1277,7 @@
       const txtCol = d.textColor || d.color || '#2962FF';
       const hAlign = d.textHAlign || 'center';
       const vAlign = d.textVAlign || 'middle';
-      const pad = Math.max(2, Math.min(6, fs * 0.25));
+      const pad = 1;
 
       ctx.save();
       ctx.setLineDash([]);
@@ -1183,6 +1310,107 @@
       ctx.restore();
     }
 
+    renderSelectedDrawingAxisBadges(plot) {
+      if (!this.selectedDrawingId || !this.bars.length) return;
+      const d = this.drawings.find(x => x.id === this.selectedDrawingId);
+      if (!d || !this.isDrawingVisibleOnCurrentTf(d)) return;
+
+      const meta = TVStore.getSymMeta(this.sym);
+      const scaleX = plot.right + 1;
+      const scaleW = Math.max(60, plot.totalW - scaleX - 1);
+      const ctx = this.ctx;
+      const { x1, y1, x2, y2, y3 } = this.getDrawingPointsPx(d);
+
+      const drawBluePriceBadge = (py, val) => {
+        if (py == null || !isFinite(py) || val == null || !isFinite(Number(val))) return;
+        const clampedY = Math.max(10, Math.min(plot.bottom - 10, py));
+        ctx.save();
+        ctx.fillStyle = '#2962FF';
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(scaleX, clampedY - 9, scaleW, 18, 2);
+        } else {
+          ctx.rect(scaleX, clampedY - 9, scaleW, 18);
+        }
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 10.5px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(Number(val).toFixed(meta.prec), scaleX + scaleW / 2, clampedY);
+        ctx.restore();
+      };
+
+      const drawBlueTimeBadge = (sx, tVal) => {
+        if (sx == null || !isFinite(sx) || tVal == null || !isFinite(Number(tVal))) return;
+        const timeStr = formatISTCrosshairTime(Number(tVal));
+        ctx.save();
+        ctx.font = '600 10.5px sans-serif';
+        const tw = Math.max(114, ctx.measureText(timeStr).width + 14);
+        const th = Math.max(20, plot.totalH - plot.bottom - 1);
+        const bx = Math.max(2, Math.min(plot.right - tw - 2, sx - tw / 2));
+        const by = plot.bottom + 1;
+        ctx.fillStyle = '#2962FF';
+        ctx.fillRect(bx, by, tw, th);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(timeStr, bx + tw / 2, by + th / 2);
+        ctx.restore();
+      };
+
+      if (d.type === 'long' || d.type === 'short') {
+        const drawPosBadge = (py, val, bgCol) => {
+          if (py == null || !isFinite(py) || val == null || !isFinite(Number(val))) return;
+          const clampedY = Math.max(10, Math.min(plot.bottom - 10, py));
+          ctx.save();
+          ctx.fillStyle = bgCol;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(scaleX, clampedY - 9, scaleW, 18, 2);
+          } else {
+            ctx.rect(scaleX, clampedY - 9, scaleW, 18);
+          }
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 10.5px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(Number(val).toFixed(meta.prec), scaleX + scaleW / 2, clampedY);
+          ctx.restore();
+        };
+
+        drawPosBadge(y2, d.p2, '#089981');
+        drawPosBadge(y1, d.p1, '#787B86');
+        drawPosBadge(y3, d.p3, '#787B86');
+      } else {
+        if (y1 != null && y2 != null && isFinite(y1) && isFinite(y2) && Math.abs(y2 - y1) > 2) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(41, 98, 255, 0.16)';
+          ctx.fillRect(scaleX, Math.min(y1, y2), scaleW, Math.abs(y2 - y1));
+          ctx.restore();
+        }
+
+        if (d.p1 != null) drawBluePriceBadge(y1, d.p1);
+        if (d.p2 != null && d.type !== 'hline' && d.type !== 'hray' && d.type !== 'vline' && d.type !== 'crossline' && !SINGLE_PT_TOOLS.has(d.type)) {
+          drawBluePriceBadge(y2, d.p2);
+        }
+      }
+
+      if (d.type !== 'hline' && d.type !== 'hray') {
+        if (x1 != null && x2 != null && isFinite(x1) && isFinite(x2) && Math.abs(x2 - x1) > 2 && d.type !== 'vline' && d.type !== 'crossline' && !SINGLE_PT_TOOLS.has(d.type)) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(41, 98, 255, 0.16)';
+          ctx.fillRect(Math.min(x1, x2), plot.bottom + 1, Math.abs(x2 - x1), Math.max(20, plot.totalH - plot.bottom - 1));
+          ctx.restore();
+        }
+        if (d.t1 != null) drawBlueTimeBadge(x1, d.t1);
+        if (d.t2 != null && d.type !== 'vline' && d.type !== 'crossline' && !SINGLE_PT_TOOLS.has(d.type)) {
+          drawBlueTimeBadge(x2, d.t2);
+        }
+      }
+    }
+
     renderCandleCountdownBelowPrice(plot) {
       if (!this.bars.length || !this.mainSeries) return;
       const lastBar = this.bars[this.bars.length - 1];
@@ -1191,27 +1419,41 @@
         py = plot.bottom * 0.5;
       }
 
+      const meta = TVStore.getSymMeta(this.sym);
       const isClosed = DataFeed.isSymbolMarketClosed(this.sym);
       const isBull = lastBar.close >= lastBar.open;
       const badgeBg = isClosed
         ? '#5D606B'
         : (isBull ? (TVStore.settings.bodyBull || '#089981') : (TVStore.settings.bodyBear || '#F23645'));
-      const labelText = isClosed ? 'CLOSED' : formatRemainingCloseTime(lastBar.time, this.tf);
+
+      const priceText = Number(lastBar.close).toFixed(meta.prec);
+      const timerText = isClosed ? 'CLOSED' : formatRemainingCloseTime(lastBar.time, this.tf);
 
       const scaleX = plot.right + 1;
-      const scaleW = Math.max(54, plot.totalW - scaleX - 1);
-      const boxY = Math.min(plot.bottom - 18, Math.max(plot.top + 2, py + 11));
+      const scaleW = Math.max(60, plot.totalW - scaleX - 1);
+      const totalH = 31;
+      const boxY = Math.min(plot.bottom - totalH - 1, Math.max(plot.top + 1, py - 10));
 
       const ctx = this.ctx;
       ctx.save();
-      ctx.font = 'bold 10px monospace';
       ctx.fillStyle = badgeBg;
-      ctx.fillRect(scaleX, boxY, scaleW, 15);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(scaleX, boxY, scaleW, totalH, 3);
+      } else {
+        ctx.rect(scaleX, boxY, scaleW, totalH);
+      }
+      ctx.fill();
 
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(labelText, scaleX + scaleW / 2, boxY + 8);
+
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(priceText, scaleX + scaleW / 2, boxY + 9);
+
+      ctx.font = '600 10px monospace';
+      ctx.fillText(timerText, scaleX + scaleW / 2, boxY + 23);
       ctx.restore();
     }
 
@@ -1230,6 +1472,7 @@
       this.draftDrawing = null;
       this.activeMultiDrawing = null;
       this.crosshairPos = null;
+      this.handleDragPos = null;
       this.placementStep = 0;
       document.getElementById('multiPtFinishBar')?.classList.add('hidden');
       document.getElementById('toolPlaceBanner')?.classList.add('hidden');
@@ -1268,6 +1511,7 @@
       const doneObj = this.activeMultiDrawing;
       this.activeMultiDrawing = null;
       this.crosshairPos = null;
+      this.handleDragPos = null;
       this.placementStep = 0;
       document.getElementById('multiPtFinishBar')?.classList.add('hidden');
       document.getElementById('toolPlaceBanner')?.classList.add('hidden');
@@ -1425,52 +1669,74 @@
       return null;
     }
 
-    renderDottedTargetCrosshair(plot) {
+    renderDottedTargetCrosshair(plot, overridePos = null, showCenterDot = true) {
       const ctx = this.ctx;
       const isLight = TVStore.theme === 'light';
-      if (!this.crosshairPos) {
+      const target = overridePos || this.crosshairPos;
+      if (!target) {
         this.crosshairPos = { x: plot.right * 0.5, y: plot.bottom * 0.5 };
       }
-      const cx = Math.max(4, Math.min(plot.totalW - 6, this.crosshairPos.x));
-      const cy = Math.max(4, Math.min(plot.totalH - 6, this.crosshairPos.y));
+      const pos = overridePos || this.crosshairPos;
+      const cx = Math.max(4, Math.min(plot.right - 2, pos.x));
+      const cy = Math.max(4, Math.min(plot.bottom - 2, pos.y));
 
       ctx.save();
       ctx.strokeStyle = this.replaySelecting
         ? '#2962FF'
-        : (isLight ? 'rgba(19, 19, 19, 0.58)' : 'rgba(209, 212, 220, 0.68)');
-      ctx.lineWidth = this.replaySelecting ? 1.6 : 1;
+        : (isLight ? 'rgba(19, 19, 19, 0.55)' : 'rgba(209, 212, 220, 0.65)');
+      ctx.lineWidth = this.replaySelecting ? 1.5 : 1;
       ctx.setLineDash([3, 3]);
 
       ctx.beginPath();
       if (!this.replaySelecting) {
         ctx.moveTo(0, cy);
-        ctx.lineTo(plot.totalW, cy);
+        ctx.lineTo(plot.right, cy);
       }
       ctx.moveTo(cx, 0);
-      ctx.lineTo(cx, plot.totalH);
+      ctx.lineTo(cx, plot.bottom);
       ctx.stroke();
 
-      ctx.setLineDash([]);
-      ctx.fillStyle = isLight ? '#FFFFFF' : '#131313';
-      ctx.strokeStyle = '#2962FF';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      if (showCenterDot) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#2962FF';
+        ctx.strokeStyle = isLight ? '#FFFFFF' : '#131313';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
 
-      if (!this.replaySelecting) {
-        const anc = this.screenToAnchor(cx, cy);
-        if (anc.price != null && isFinite(anc.price)) {
-          const meta = TVStore.getSymMeta(this.sym);
-          const pxText = anc.price.toFixed(meta.prec);
-          const boxW = Math.max(58, ctx.measureText(pxText).width + 10);
-          ctx.fillStyle = '#2962FF';
-          ctx.fillRect(plot.right + 1, cy - 9, boxW, 18);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = 'bold 10px monospace';
-          ctx.fillText(pxText, plot.right + 5, cy + 3);
-        }
+      const anc = this.screenToAnchor(cx, cy);
+
+      if (!this.replaySelecting && anc.price != null && isFinite(anc.price)) {
+        const meta = TVStore.getSymMeta(this.sym);
+        const pxText = anc.price.toFixed(meta.prec);
+        const scaleX = plot.right + 1;
+        const scaleW = Math.max(60, plot.totalW - scaleX - 1);
+        ctx.fillStyle = '#131313';
+        ctx.fillRect(scaleX, cy - 10, scaleW, 20);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pxText, scaleX + scaleW / 2, cy);
+      }
+
+      if (anc.time != null && isFinite(anc.time)) {
+        const timeStr = formatISTCrosshairTime(anc.time);
+        ctx.font = '600 11px sans-serif';
+        const tw = Math.max(118, ctx.measureText(timeStr).width + 16);
+        const th = Math.max(20, plot.totalH - plot.bottom - 1);
+        const bx = Math.max(2, Math.min(plot.right - tw - 2, cx - tw / 2));
+        const by = plot.bottom + 1;
+
+        ctx.fillStyle = '#131313';
+        ctx.fillRect(bx, by, tw, th);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(timeStr, bx + tw / 2, by + th / 2);
       }
 
       ctx.restore();
@@ -1522,10 +1788,15 @@
 
       ctx.restore();
 
+      this.renderSelectedDrawingAxisBadges(plot);
       this.renderCandleCountdownBelowPrice(plot);
 
-      if (this.id === TVStore.selectedPaneIdx && ((this.isDrawingModeActive() && TVStore.activeTool !== 'eraser') || this.replaySelecting)) {
-        this.renderDottedTargetCrosshair(plot);
+      if (this.id === TVStore.selectedPaneIdx) {
+        if (this.handleDragPos) {
+          this.renderDottedTargetCrosshair(plot, this.handleDragPos, false);
+        } else if ((this.isDrawingModeActive() && TVStore.activeTool !== 'eraser') || this.replaySelecting) {
+          this.renderDottedTargetCrosshair(plot, null, true);
+        }
       }
     }
 
@@ -1549,8 +1820,8 @@
       ctx.setLineDash(dash);
 
       if (d.type === 'hline') {
-        ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(W, y1); ctx.stroke();
         if (isAlertLine && isSelected) {
+          ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(W, y1); ctx.stroke();
           ctx.setLineDash([]);
           const fs = this.getScaledFontSize(d.fontSize || 10, 6, 22);
           ctx.font = `bold ${fs}px monospace`;
@@ -1562,22 +1833,20 @@
           ctx.fillRect(Math.max(4, W - boxW - 4), y1 - 9, boxW, 18);
           ctx.fillStyle = '#FFFFFF';
           ctx.fillText(tag, Math.max(8, W - boxW), y1 + 3);
-        } else if (!isAlertLine && d.text && d.text.trim()) {
-          ctx.setLineDash([]);
-          const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
-          ctx.font = `${d.textItalic ? 'italic ' : ''}${d.textBold !== false ? 'bold ' : ''}${fs}px sans-serif`;
-          ctx.fillStyle = d.textColor || col;
-          ctx.fillText(d.text.trim(), 10, y1 - 4);
+        } else if (!isAlertLine) {
+          this.drawRotatedLineWithTextGap(ctx, d, 0, y1, W, y1, 0, y1, W, y1);
+        } else {
+          ctx.beginPath(); ctx.moveTo(0, y1); ctx.lineTo(W, y1); ctx.stroke();
         }
       } else if (d.type === 'hray') {
-        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(W, y1); ctx.stroke();
+        this.drawRotatedLineWithTextGap(ctx, d, x1, y1, W, y1, x1, y1, W, y1);
       } else if (d.type === 'vline') {
-        ctx.beginPath(); ctx.moveTo(x1, 0); ctx.lineTo(x1, H); ctx.stroke();
+        this.drawRotatedLineWithTextGap(ctx, d, x1, 0, x1, H, x1, 0, x1, H);
       } else if (d.type === 'crossline') {
         ctx.beginPath();
-        ctx.moveTo(0, y1); ctx.lineTo(W, y1);
         ctx.moveTo(x1, 0); ctx.lineTo(x1, H);
         ctx.stroke();
+        this.drawRotatedLineWithTextGap(ctx, d, 0, y1, W, y1, 0, y1, W, y1);
       } else if (d.type === 'trend' || d.type === 'extendedline' || d.type === 'infoline' || d.type === 'trendangle' || d.type === 'forecast') {
         let sx = x1, sy = y1, ex = x2, ey = y2;
         const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
@@ -1670,12 +1939,14 @@
         ctx.moveTo(rx, botY); ctx.lineTo(rx + rw, botY);
         ctx.moveTo(rx + rw / 2, topY); ctx.lineTo(rx + rw / 2, botY);
         ctx.stroke();
+        this.drawBoxTextAligned(ctx, d, rx, topY, rw, Math.max(14, botY - topY));
       } else if (d.type === 'circle') {
         const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
         const r = Math.max(8, Math.hypot(x2 - x1, y2 - y1) / 2);
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
         if (d.fillEnabled !== false) { ctx.fillStyle = fillCol; ctx.fill(); }
         ctx.stroke();
+        this.drawBoxTextAligned(ctx, d, cx - r, cy - r, r * 2, r * 2);
       } else if (d.type === 'triangle') {
         ctx.beginPath();
         ctx.moveTo((x1 + x2) / 2, Math.min(y1, y2));
@@ -1684,6 +1955,7 @@
         ctx.closePath();
         if (d.fillEnabled !== false) { ctx.fillStyle = fillCol; ctx.fill(); }
         ctx.stroke();
+        this.drawBoxTextAligned(ctx, d, Math.min(x1, x2), Math.min(y1, y2), Math.max(12, Math.abs(x2 - x1)), Math.max(12, Math.abs(y2 - y1)));
       } else if (d.type === 'curve') {
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1740,13 +2012,13 @@
         ctx.stroke();
       } else if (d.type === 'long' || d.type === 'short') {
         const st = this.evaluatePositionState(d, x2, y2, y3);
-        const rawTpCol = d.tpColor || TVStore.lastPosTpColor || 'rgba(8, 153, 129, 0.25)';
-        const rawSlCol = d.slColor || TVStore.lastPosSlColor || 'rgba(242, 54, 69, 0.25)';
+        const rawTpCol = d.tpColor || TVStore.lastPosTpColor || 'rgba(8, 153, 129, 0.2)';
+        const rawSlCol = d.slColor || TVStore.lastPosSlColor || 'rgba(242, 54, 69, 0.2)';
 
-        const tpBoxAlpha = extractAlpha(rawTpCol, 0.25);
-        const slBoxAlpha = extractAlpha(rawSlCol, 0.25);
-        const tpHighlightAlpha = Math.min(0.95, tpBoxAlpha + 0.16);
-        const slHighlightAlpha = Math.min(0.95, slBoxAlpha + 0.16);
+        const tpBoxAlpha = extractAlpha(rawTpCol, 0.2);
+        const slBoxAlpha = extractAlpha(rawSlCol, 0.2);
+        const tpHighlightAlpha = Math.min(0.65, tpBoxAlpha + 0.08);
+        const slHighlightAlpha = Math.min(0.65, slBoxAlpha + 0.08);
 
         const tpTop = Math.min(y1, y2);
         const tpHeight = Math.max(2, Math.abs(y2 - y1));
@@ -1768,34 +2040,34 @@
         ctx.fillStyle = applyColorWithAlpha(rawSlCol, slBoxAlpha);
         ctx.fillRect(x1, slTop, fullBoxW, slHeight);
 
-        const spanX = Math.max(4, st.dottedEndX - x1);
-        if (st.activeSide === 'TP') {
-          const hTop = Math.min(y1, st.dottedEndY);
-          const hHeight = Math.max(2, Math.abs(st.dottedEndY - y1));
-          ctx.fillStyle = applyColorWithAlpha(rawTpCol, tpHighlightAlpha);
-          ctx.fillRect(x1, hTop, spanX, hHeight);
-        } else {
-          const hTop = Math.min(y1, st.dottedEndY);
-          const hHeight = Math.max(2, Math.abs(st.dottedEndY - y1));
-          ctx.fillStyle = applyColorWithAlpha(rawSlCol, slHighlightAlpha);
-          ctx.fillRect(x1, hTop, spanX, hHeight);
+        if (st.hasActiveHighlight) {
+          const spanX = Math.max(4, st.highlightEndX - x1);
+          const progTop = Math.min(y1, st.dottedEndY);
+          const progHeight = Math.max(2, Math.abs(st.dottedEndY - y1));
+
+          if (st.activeSide === 'TP') {
+            ctx.fillStyle = applyColorWithAlpha(rawTpCol, tpHighlightAlpha);
+            ctx.fillRect(x1, progTop, spanX, progHeight);
+          } else {
+            ctx.fillStyle = applyColorWithAlpha(rawSlCol, slHighlightAlpha);
+            ctx.fillRect(x1, progTop, spanX, progHeight);
+          }
+
+          ctx.strokeStyle = isLight ? 'rgba(19, 19, 19, 0.24)' : 'rgba(255, 255, 255, 0.24)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(st.dottedEndX, st.dottedEndY);
+          ctx.stroke();
         }
 
-        ctx.strokeStyle = isLight ? '#131313' : '#D1D4DC';
-        ctx.lineWidth = 1.1;
+        ctx.setLineDash([]);
+        ctx.strokeStyle = isLight ? 'rgba(19, 19, 19, 0.35)' : 'rgba(209, 212, 220, 0.35)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x1 + fullBoxW, y1);
-        ctx.stroke();
-
-        ctx.strokeStyle = st.hitSide === 'SL'
-          ? '#F23645'
-          : (st.hitSide === 'TP' ? '#089981' : (isLight ? 'rgba(19,19,19,0.75)' : 'rgba(255,255,255,0.8)'));
-        ctx.lineWidth = 1;
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(st.dottedEndX, st.dottedEndY);
         ctx.stroke();
 
         ctx.restore();
@@ -1812,7 +2084,7 @@
           ctx.font = `bold ${pFs}px monospace`;
           const compact = !!d.compactStats;
 
-          if (st.activeSide === 'TP') {
+          if (st.activeSide !== 'SL') {
             const tpLabel = compact
               ? `TP: ${st.tpPx.toFixed(meta.prec)} (${tpPct}%)`
               : `Target: +${reward.toFixed(meta.prec)} (${tpPct}%)`;
@@ -1824,7 +2096,8 @@
             ctx.fillRect(x1, tpLabelY, tpW, pFs + 6);
             ctx.fillStyle = '#FFFFFF';
             ctx.fillText(tpLabel, x1 + 5, tpLabelY + pFs * 0.85);
-          } else {
+          }
+          if (st.activeSide === 'SL' || st.isFutureOnly) {
             const slLabel = compact
               ? `SL: ${st.slPx.toFixed(meta.prec)} (${slPct}%)`
               : `Stop: -${risk.toFixed(meta.prec)} (${slPct}%)`;
@@ -1886,14 +2159,16 @@
         }
       }
 
-      if (d.text && !SINGLE_PT_TOOLS.has(d.type) && !['trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel', 'rect', 'measure', 'daterange'].includes(d.type)) {
-        ctx.setLineDash([]);
-        const fs = this.getScaledFontSize(d.fontSize || 12, 5, 28);
-        const weight = d.textBold !== false ? 'bold ' : '';
-        const italic = d.textItalic ? 'italic ' : '';
-        ctx.fillStyle = d.textColor || col;
-        ctx.font = `${italic}${weight}${fs}px sans-serif`;
-        ctx.fillText(d.text, (x1 + x2) / 2, Math.min(y1, y2) - Math.max(2, fs * 0.3));
+      if (
+        d.text &&
+        !SINGLE_PT_TOOLS.has(d.type) &&
+        !['trend', 'ray', 'infoline', 'extendedline', 'trendangle', 'forecast', 'channel', 'rect', 'measure', 'daterange', 'pricerange', 'circle', 'triangle'].includes(d.type)
+      ) {
+        const lx1 = Math.min(x1, x2);
+        const lx2 = Math.max(x1, x2, lx1 + 40);
+        const lyTop = Math.min(y1, y2);
+        const lyBot = Math.max(y1, y2, lyTop + 20);
+        this.drawBoxTextAligned(ctx, d, lx1, lyTop, lx2 - lx1, lyBot - lyTop);
       }
 
       ctx.restore();
@@ -1990,6 +2265,7 @@
         moveStartLogical = null;
         this.draftDrawing = null;
         this.crosshairPos = null;
+        this.handleDragPos = null;
         this.placementStep = 0;
         this._ignoreClickUntil = performance.now() + 450;
         document.getElementById('toolPlaceBanner')?.classList.add('hidden');
@@ -2110,8 +2386,8 @@
             color: prevCol,
             fillColor: prevFill,
             fillEnabled: true,
-            tpColor: TVStore.lastPosTpColor || 'rgba(8, 153, 129, 0.25)',
-            slColor: TVStore.lastPosSlColor || 'rgba(242, 54, 69, 0.25)',
+            tpColor: TVStore.lastPosTpColor || 'rgba(8, 153, 129, 0.2)',
+            slColor: TVStore.lastPosSlColor || 'rgba(242, 54, 69, 0.2)',
             layerOrder: 'back',
             accountSize: 1000,
             lotSize: 1,
@@ -2166,6 +2442,7 @@
         dragStartX = sx;
         dragStartY = sy;
         movedDist = 0;
+        this.handleDragPos = null;
 
         const tool = TVStore.activeTool;
 
@@ -2234,6 +2511,9 @@
             if (hit.handleIdx !== null) {
               mode = 'handle';
               activeHandleIdx = hit.handleIdx;
+              const handles = this.getHandles(hit.drawing);
+              const hObj = handles.find(h => h.idx === hit.handleIdx) || { x: sx, y: sy };
+              this.handleDragPos = { x: hObj.x, y: hObj.y };
             } else {
               mode = 'move';
             }
@@ -2261,8 +2541,8 @@
           if (!this.crosshairPos) {
             this.crosshairPos = { x: plot.right * 0.5, y: plot.bottom * 0.5 };
           }
-          this.crosshairPos.x = Math.max(4, Math.min(plot.totalW - 6, this.crosshairPos.x + dx));
-          this.crosshairPos.y = Math.max(4, Math.min(plot.totalH - 6, this.crosshairPos.y + dy));
+          this.crosshairPos.x = Math.max(4, Math.min(plot.right - 2, this.crosshairPos.x + dx));
+          this.crosshairPos.y = Math.max(4, Math.min(plot.bottom - 2, this.crosshairPos.y + dy));
 
           if (awaitingSecondTap && anchoredObj) {
             const anc = this.screenToAnchor(this.crosshairPos.x, this.crosshairPos.y);
@@ -2352,6 +2632,9 @@
             } else if (activeHandleIdx === 2 && (d.type === 'long' || d.type === 'short')) {
               d.x2 = anc.nx; d.y3 = anc.ny; d.p3 = anc.price; d.t2 = anc.time; d.fb2 = anc.futureBars;
             }
+            const updatedHandles = this.getHandles(d);
+            const activeH = updatedHandles.find(h => h.idx === activeHandleIdx);
+            this.handleDragPos = activeH ? { x: activeH.x, y: activeH.y } : { x: sx, y: sy };
             this._renderOverlay();
           }
         }
@@ -2373,6 +2656,8 @@
           gestureStartArray = null;
           moveSnapshot = null;
           moveStartLogical = null;
+          this.handleDragPos = null;
+          this._renderOverlay();
         }
         mode = null;
         activeHandleIdx = null;
