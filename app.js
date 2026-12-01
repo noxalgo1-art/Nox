@@ -1,12 +1,13 @@
 /* ============================================================================
-   APP.JS — Supercharts Controller, Password Reset + Guest Mode + Verified
-            Gmail & Google Sign-In, All-Chart & Background Price Alerts
-            (Auto-Remove on Hit + Native Mobile Notifications), 35314.png Brand
-            Logo, Side-by-Side Drawings & Notifications Tab, About Page With
-            Sunil Singh Signature, Twelve Data API Key Manager, Front-of-Screen
-            Layer Guard, Fullscreen Movable Wheel Bar (Portrait & Landscape
-            Saved), Multi-Chart Grid & Theme Sync, Font Sizes 6 & 8, Color
-            Palette OK Lock & Multi-Watchlist
+   APP.JS — Supercharts Controller, Long-Press Movable Tool Settings & Color
+            Palette (Persistent Position Save), Color Palette OK Fix, Password
+            Reset + Guest Mode + Verified Gmail & Google Sign-In, All-Chart &
+            Background Price Alerts (Auto-Remove on Hit + Native Mobile
+            Notifications), 35314.png Brand Logo, Side-by-Side Drawings &
+            Notifications Tab, About Page With Sunil Singh Signature, Twelve Data
+            API Key Manager, Front-of-Screen Layer Guard, Fullscreen Movable
+            Wheel Bar (Portrait & Landscape Saved), Multi-Chart Grid & Theme
+            Sync, Font Sizes 6 & 8, Multi-Watchlist
    ============================================================================ */
 
 (function () {
@@ -308,7 +309,7 @@
   }
 
   function closeAllPopovers() {
-    document.getElementById('tvColorPalettePopover')?.classList.remove('open');
+    closePalettePopoverCleanly();
     document.getElementById('toolTemplatesPopover')?.classList.remove('open');
   }
 
@@ -1363,6 +1364,155 @@
     window.addEventListener('touchend', end);
   }
 
+  function makeLongPressFixedMovable(el, storageKey, isControlInteractiveFn = null) {
+    if (!el || el.dataset.longPressMovableBound) return;
+    el.dataset.longPressMovableBound = '1';
+
+    let holdTimer = null;
+    let isLongPressDragging = false;
+    let startX = 0;
+    let startY = 0;
+    let origLeft = 0;
+    let origTop = 0;
+
+    const applySavedPos = () => {
+      try {
+        const mode = getOrientationMode();
+        const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
+        const pos = raw && typeof raw === 'object'
+          ? (raw[mode] || (typeof raw.left === 'number' ? raw : null))
+          : null;
+        if (pos && typeof pos.left === 'number' && typeof pos.top === 'number') {
+          const clamped = clampFullscreenBarInScreen(el, pos.left, pos.top);
+          el.style.position = 'fixed';
+          el.style.left = clamped.left + 'px';
+          el.style.top = clamped.top + 'px';
+          el.style.right = 'auto';
+          el.style.bottom = 'auto';
+          el.style.margin = '0';
+          el.style.transform = 'none';
+        }
+      } catch (_) {}
+    };
+
+    el._applySavedLongPressPos = applySavedPos;
+
+    if (!el.dataset.lpOrientBound) {
+      el.dataset.lpOrientBound = '1';
+      const reSync = () => {
+        if (el.classList.contains('open') || el.closest('.modal-backdrop.open')) {
+          setTimeout(applySavedPos, 50);
+        }
+      };
+      window.addEventListener('resize', reSync);
+      window.addEventListener('orientationchange', reSync);
+    }
+
+    const cancelHold = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
+    const beginLongPressDrag = (cx, cy) => {
+      const rect = el.getBoundingClientRect();
+      origLeft = rect.left;
+      origTop = rect.top;
+      el.style.position = 'fixed';
+      el.style.left = origLeft + 'px';
+      el.style.top = origTop + 'px';
+      el.style.right = 'auto';
+      el.style.bottom = 'auto';
+      el.style.margin = '0';
+      el.style.transform = 'none';
+      el.style.outline = '2px solid var(--tv-blue)';
+      isLongPressDragging = true;
+      startX = cx;
+      startY = cy;
+      hapticTick(25);
+    };
+
+    const stepDrag = (cx, cy) => {
+      if (!isLongPressDragging) return;
+      const clamped = clampFullscreenBarInScreen(el, origLeft + (cx - startX), origTop + (cy - startY));
+      el.style.left = clamped.left + 'px';
+      el.style.top = clamped.top + 'px';
+    };
+
+    const finishDrag = () => {
+      cancelHold();
+      if (!isLongPressDragging) return;
+      isLongPressDragging = false;
+      el.style.outline = '';
+      try {
+        const mode = getOrientationMode();
+        const finalPos = clampFullscreenBarInScreen(el, parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0);
+        el.style.left = finalPos.left + 'px';
+        el.style.top = finalPos.top + 'px';
+        const existing = JSON.parse(localStorage.getItem(storageKey) || 'null') || {};
+        const map = (existing && typeof existing === 'object' && !Array.isArray(existing)) ? existing : {};
+        map[mode] = { left: finalPos.left, top: finalPos.top };
+        localStorage.setItem(storageKey, JSON.stringify(map));
+      } catch (_) {}
+    };
+
+    const onDown = (cx, cy, target) => {
+      if (typeof isControlInteractiveFn === 'function' && isControlInteractiveFn(target)) return;
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        beginLongPressDrag(cx, cy);
+      }, 420);
+    };
+
+    const onMove = (cx, cy, e) => {
+      if (isLongPressDragging) {
+        if (e && e.cancelable) e.preventDefault();
+        stepDrag(cx, cy);
+        return;
+      }
+      if (holdTimer && Math.hypot(cx - startX, cy - startY) > 10) {
+        cancelHold();
+      }
+    };
+
+    el.addEventListener('touchstart', (e) => {
+      if (!e.touches[0]) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      onDown(startX, startY, e.target);
+    }, { passive: true });
+
+    el.addEventListener('touchmove', (e) => {
+      if (!e.touches[0]) return;
+      onMove(e.touches[0].clientX, e.touches[0].clientY, e);
+    }, { passive: false });
+
+    el.addEventListener('touchend', finishDrag);
+    el.addEventListener('touchcancel', finishDrag);
+
+    el.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      startX = e.clientX;
+      startY = e.clientY;
+      onDown(startX, startY, e.target);
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (isLongPressDragging || holdTimer) onMove(e.clientX, e.clientY, e);
+    });
+
+    window.addEventListener('mouseup', finishDrag);
+
+    el.addEventListener('click', (e) => {
+      if (isLongPressDragging) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
+  ensureTwelveDataApiKeyMenuUI();
   function getFullscreenWheelBarElement() {
     const fsSymBtn = document.getElementById('fsSymWheelBtn');
     const fsTfBtn = document.getElementById('fsTfWheelBtn');
@@ -1403,6 +1553,20 @@
       if (el) makeElementMovableByDrag(el, 'tvfb_wpos_' + targetId, grip, false);
     });
     ensureFullscreenWheelBarMovable(false);
+
+    const drawEditCard = document.querySelector('#drawingEditModal .tv-modal');
+    if (drawEditCard) {
+      makeLongPressFixedMovable(drawEditCard, 'tvfb_wpos_drawingEditModal', (target) => {
+        return Boolean(target && target.closest('button, input, textarea, select, label, .smooth-opacity-slider, .stab, .de-w-btn, .de-d-btn, .de-fs-btn, .de-va-btn, .de-ha-btn, .tv-swatch-btn, .tv-toggle'));
+      });
+    }
+
+    if (palettePopover) {
+      makeLongPressFixedMovable(palettePopover, 'tvfb_wpos_tvColorPalettePopover', (target) => {
+        return Boolean(target && target.closest('.cp-cell, #cpConfirmOkBtn, .smooth-opacity-slider, #cpCustomHexInp, .cp-plus-btn, button, input'));
+      });
+    }
+
     setTimeout(clampMovableWidgetsInBounds, 50);
   }
 
@@ -1654,6 +1818,7 @@
   }
 
   ensureTwelveDataApiKeyMenuUI();
+
   const settingThemeRow = document.getElementById('settingThemeRow');
   if (settingThemeRow) settingThemeRow.onclick = () => { applyTheme(TVStore.theme, true, false); switchBottomNav('theme-picker'); };
   const backFromThemeBtn = document.getElementById('backFromThemeBtn');
@@ -2230,6 +2395,7 @@
   let activeColorAnchorBtn = null;
   let currentPaletteHex = '#2962FF';
   let currentPaletteAlpha = 100;
+  let paletteClosedAt = 0;
 
   function cleanHex6(val) {
     const s = String(val || '').trim().toUpperCase();
@@ -2250,18 +2416,20 @@
 
   function commitColorAndOpacity() {
     const rgba = buildRgba(currentPaletteHex, currentPaletteAlpha);
+    const cb = activeColorCallback;
+    const anchor = activeColorAnchorBtn;
 
-    if (activeColorAnchorBtn && activeColorAnchorBtn.classList.contains('tv-swatch-btn')) {
-      activeColorAnchorBtn.style.background = rgba;
-      activeColorAnchorBtn.dataset.rgba = rgba;
+    if (anchor && anchor.classList.contains('tv-swatch-btn')) {
+      anchor.style.background = rgba;
+      anchor.dataset.rgba = rgba;
     }
 
     const p = activePane();
     const d = p?.drawings?.find(x => x.id === p.selectedDrawingId);
 
-    if (activeColorAnchorBtn && ['objStrokeColorBtn', 'objFillColorBtn'].includes(activeColorAnchorBtn.id) && d) {
+    if (anchor && ['objStrokeColorBtn', 'objFillColorBtn'].includes(anchor.id) && d) {
       const isPos = d.type === 'long' || d.type === 'short';
-      if (activeColorAnchorBtn.id === 'objStrokeColorBtn') {
+      if (anchor.id === 'objStrokeColorBtn') {
         if (isPos) {
           d.tpColor = rgba;
           TVStore.setLastPosColors(rgba, null);
@@ -2270,7 +2438,7 @@
           d.textColor = rgba;
           TVStore.setLastToolColor(rgba);
         }
-      } else if (activeColorAnchorBtn.id === 'objFillColorBtn') {
+      } else if (anchor.id === 'objFillColorBtn') {
         if (isPos) {
           d.slColor = rgba;
           TVStore.setLastPosColors(null, rgba);
@@ -2283,8 +2451,8 @@
       updateObjectEditBar();
       p.saveDrawings();
       p.scheduleOverlayDraw();
-    } else if (typeof activeColorCallback === 'function') {
-      activeColorCallback(rgba);
+    } else if (typeof cb === 'function') {
+      cb(rgba);
       if (p) {
         p.saveDrawings();
         p.scheduleOverlayDraw();
@@ -2294,13 +2462,16 @@
 
   function closePalettePopoverCleanly() {
     if (!palettePopover) return;
+    paletteClosedAt = performance.now();
     palettePopover.classList.remove('open');
-    palettePopover.style.display = 'none';
+    palettePopover.style.setProperty('display', 'none', 'important');
+    activeColorCallback = null;
+    activeColorAnchorBtn = null;
     setTimeout(() => {
       if (!palettePopover.classList.contains('open')) {
-        palettePopover.style.display = '';
+        palettePopover.style.removeProperty('display');
       }
-    }, 20);
+    }, 50);
   }
 
   function ensurePaletteOkButton() {
@@ -2309,8 +2480,8 @@
     if (!okWrap) {
       okWrap = document.createElement('div');
       okWrap.id = 'cpConfirmOkWrap';
-      okWrap.style.cssText = 'display:flex;justify-content:flex-end;margin-top:8px;position:relative;z-index:10020;pointer-events:auto;';
-      okWrap.innerHTML = `<button type="button" id="cpConfirmOkBtn" class="obj-btn on" style="padding:6px 18px;font-size:12px;font-weight:700;cursor:pointer;pointer-events:auto;position:relative;z-index:10025;">OK</button>`;
+      okWrap.style.cssText = 'display:flex;justify-content:flex-end;margin-top:8px;position:relative;z-index:10050;pointer-events:auto;';
+      okWrap.innerHTML = `<button type="button" id="cpConfirmOkBtn" class="obj-btn on" style="padding:7px 20px;font-size:12px;font-weight:700;cursor:pointer;pointer-events:auto;position:relative;z-index:10055;touch-action:manipulation;">OK</button>`;
       palettePopover.appendChild(okWrap);
     }
 
@@ -2319,14 +2490,22 @@
       okBtn.disabled = false;
       okBtn.style.pointerEvents = 'auto';
       okBtn.style.position = 'relative';
-      okBtn.style.zIndex = '10025';
+      okBtn.style.zIndex = '10055';
 
       if (!okBtn.dataset.boundOk) {
         okBtn.dataset.boundOk = '1';
+        let handledInGesture = false;
         const handleOk = (e) => {
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
+          if (e.type === 'pointerdown' || e.type === 'touchstart') {
+            handledInGesture = true;
+            setTimeout(() => { handledInGesture = false; }, 400);
+          } else if (e.type === 'click' && handledInGesture) {
+            handledInGesture = false;
+            return;
+          }
           commitColorAndOpacity();
           closePalettePopoverCleanly();
         };
@@ -2348,8 +2527,15 @@
 
   function openColorPalette(anchorBtn, initialColorStr, onChange) {
     if (!palettePopover) return;
-    palettePopover.style.display = '';
+    if (palettePopover.parentElement !== document.body) {
+      document.body.appendChild(palettePopover);
+    }
+    palettePopover.style.removeProperty('display');
     ensurePaletteOkButton();
+    makeLongPressFixedMovable(palettePopover, 'tvfb_wpos_tvColorPalettePopover', (target) => {
+      return Boolean(target && target.closest('.cp-cell, #cpConfirmOkBtn, .smooth-opacity-slider, #cpCustomHexInp, .cp-plus-btn, button, input'));
+    });
+
     document.getElementById('toolTemplatesPopover')?.classList.remove('open');
     activeColorAnchorBtn = anchorBtn;
     activeColorCallback = onChange;
@@ -2367,12 +2553,27 @@
     renderPaletteSwatches();
 
     const rect = anchorBtn.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - 276, rect.left - 90));
-    const top = rect.bottom + 8 + 275 > window.innerHeight ? Math.max(10, rect.top - 280) : rect.bottom + 8;
+    const popW = 268;
+    const popH = Math.max(300, palettePopover.offsetHeight || 320);
+    const vw = window.innerWidth || 360;
+    const vh = window.innerHeight || 640;
 
-    palettePopover.style.zIndex = '10010';
+    const left = Math.max(8, Math.min(vw - popW - 8, rect.left - 90));
+    let top = rect.bottom + 8;
+    if (top + popH > vh - 12) {
+      top = Math.max(12, Math.min(vh - popH - 12, rect.top - popH - 8));
+    }
+    if (top + popH > vh - 12) {
+      top = Math.max(12, vh - popH - 12);
+    }
+
+    palettePopover.style.position = 'fixed';
+    palettePopover.style.zIndex = '10040';
     palettePopover.style.left = left + 'px';
     palettePopover.style.top = top + 'px';
+    palettePopover.style.right = 'auto';
+    palettePopover.style.bottom = 'auto';
+    palettePopover.style.transform = 'none';
     palettePopover.classList.add('open');
   }
 
@@ -2643,7 +2844,7 @@
 
   function openTemplatesPopoverNear(anchorEl) {
     if (!toolTplPopover) return;
-    document.getElementById('tvColorPalettePopover')?.classList.remove('open');
+    closePalettePopoverCleanly();
     toolContextSheet?.classList.remove('open');
     const p = activePane();
     const d = p.drawings.find(x => x.id === p.selectedDrawingId);
@@ -2896,6 +3097,7 @@
       updateObjectEditBar(); p.scheduleOverlayDraw();
     };
   }
+
   let draftEditLineCol = '#2962FF', draftEditFillCol = 'rgba(41, 98, 255, 0.2)', draftEditTextCol = '#D1D4DC';
   let draftPosTpCol = 'rgba(8, 153, 129, 0.25)', draftPosSlCol = 'rgba(242, 54, 69, 0.25)';
   let draftTextBold = true, draftTextItalic = false;
@@ -3026,9 +3228,18 @@
     syncVisibilityControlsUI(allTfs, tfArr);
     switchDrawingEditTab((initialTab === 'inputs' && !isPos) ? 'style' : initialTab);
     const modalEl = document.getElementById('drawingEditModal');
+    const cardEl = modalEl?.querySelector('.tv-modal');
+    if (cardEl) {
+      makeLongPressFixedMovable(cardEl, 'tvfb_wpos_drawingEditModal', (target) => {
+        return Boolean(target && target.closest('button, input, textarea, select, label, .smooth-opacity-slider, .stab, .de-w-btn, .de-d-btn, .de-fs-btn, .de-va-btn, .de-ha-btn, .tv-swatch-btn, .tv-toggle'));
+      });
+    }
     if (modalEl) {
       modalEl.style.zIndex = '9985';
       modalEl.classList.add('open');
+      if (cardEl && typeof cardEl._applySavedLongPressPos === 'function') {
+        setTimeout(() => cardEl._applySavedLongPressPos(), 20);
+      }
     }
   }
 
@@ -3199,6 +3410,11 @@
     );
   if (okBtnEl) {
     okBtnEl.onclick = (e) => {
+      if (palettePopover?.classList.contains('open') || (performance.now() - paletteClosedAt < 350)) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       applyFullDrawingModalNow();
@@ -3600,7 +3816,7 @@
         p.applyChartThemeAndGrid();
         if (!p.bars.length) {
           p.startFeed(true).then(() => {
-            p.resize();
+            p.resize(true);
             p.chart?.timeScale()?.fitContent();
           });
         }
@@ -3612,7 +3828,7 @@
     setTimeout(() => {
       panes.forEach((p, idx) => {
         if (idx < visibleCount) {
-          p.resize();
+          p.resize(true);
           p.scheduleOverlayDraw();
         }
       });
@@ -3720,7 +3936,7 @@
     if (viewName === 'chart') {
       setTimeout(() => {
         clampMovableWidgetsInBounds();
-        panes.forEach(p => { if (!p.el.classList.contains('hidden')) { p.resize(); if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent()); } });
+        panes.forEach(p => { if (!p.el.classList.contains('hidden')) { p.resize(true); if (!p.bars.length) p.startFeed(true).then(() => p.chart?.timeScale()?.fitContent()); } });
       }, 40);
     } else if (viewName === 'watchlist') { DataFeed.refreshAllWatchlistQuotes().then(() => renderWatchlist()); renderWatchlist(); }
     else if (viewName === 'trading') renderTradingView();
@@ -4188,7 +4404,9 @@
 
   window.addEventListener('click', (e) => {
     if (e.target.closest('#cpConfirmOkBtn')) return;
-    if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn')) palettePopover?.classList.remove('open');
+    if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn')) {
+      if (palettePopover?.classList.contains('open')) closePalettePopoverCleanly();
+    }
     if (!e.target.closest('#toolTemplatesPopover, #objTemplatesBtn, #deBottomDotsBtn, [data-del-ttpl], [data-move-ttpl], .tool-tpl-item')) toolTplPopover?.classList.remove('open');
   });
 
@@ -4254,7 +4472,11 @@
     document.querySelectorAll('.modal-backdrop.open').forEach((modal, i) => {
       bringElementFrontmost(modal, 9985 + i);
       const innerCard = modal.querySelector('.modal-card, .sheet-card, .modal-content');
-      if (innerCard) bringElementFrontmost(innerCard, 9990 + i);
+      if (innerCard) {
+        innerCard.style.zIndex = String(9990 + i);
+        innerCard.style.opacity = '1';
+        innerCard.style.visibility = 'visible';
+      }
     });
 
     if (tplPop?.classList.contains('open')) {
@@ -4262,7 +4484,7 @@
     }
 
     if (colorPop?.classList.contains('open')) {
-      bringElementFrontmost(colorPop, 10010);
+      bringElementFrontmost(colorPop, 10040);
       ensurePaletteOkButton();
     }
 
