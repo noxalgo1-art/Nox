@@ -1,5 +1,6 @@
 /* ============================================================================
    CHART.JS — TradingView Lightweight Charts Engine + No Attribution Logo +
+              Zero-Shift Tool Placement + Instant Zero-Lag Zoom Sync +
               India Time (IST UTC+5:30) + Official OHLC Candle Sync +
               Instant Alert Line Registration & Candle Hit Check + Tap-Only
               Price Badge on Alert Lines + Unlimited Left-Scroll History
@@ -237,6 +238,9 @@
       this._noMoreHistory = false;
       this._syncingLatest = false;
       this._lastLatestSyncMs = 0;
+      this._lastSizedW = 0;
+      this._lastSizedH = 0;
+      this._ignoreClickUntil = 0;
 
       this.reqId = 0;
       this.cleanups = [];
@@ -360,6 +364,8 @@
       this.hostEl.innerHTML = '';
 
       const { w, h } = this.getPaneDimensions();
+      this._lastSizedW = w;
+      this._lastSizedH = h;
       const isLight = TVStore.theme === 'light';
       const gridCol = TVStore.settings.showGrid !== false
         ? (isLight ? '#F0F3FA' : '#161A25')
@@ -469,7 +475,10 @@
 
     bindViewportSyncWatchers() {
       if (!this.hostEl) return;
-      const syncNow = () => this._renderOverlay();
+      const syncNow = () => {
+        this._renderOverlay();
+        requestAnimationFrame(() => this._renderOverlay());
+      };
       this.hostEl.addEventListener('touchstart', syncNow, { passive: true });
       this.hostEl.addEventListener('touchmove', syncNow, { passive: true });
       this.hostEl.addEventListener('touchend', syncNow, { passive: true });
@@ -1227,6 +1236,7 @@
 
     scheduleOverlayDraw() {
       this.syncOverlayInteractivity();
+      this._renderOverlay();
       if (this._rafScheduled) return;
       this._rafScheduled = true;
       requestAnimationFrame(() => {
@@ -1289,17 +1299,23 @@
       window.TVUI?.updateMenuProfileStats?.();
     }
 
-    resize() {
+    resize(forceApply = false) {
       if (!this.el || this.el.classList.contains('hidden')) return;
       const { w, h } = this.getPaneDimensions();
 
-      if (this.chart) {
+      if (this.chart && (forceApply || w !== this._lastSizedW || h !== this._lastSizedH)) {
+        this._lastSizedW = w;
+        this._lastSizedH = h;
         this.chart.applyOptions({ width: w, height: h });
       }
       if (this.canvas && this.ctx) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        this.canvas.width = Math.floor(w * dpr);
-        this.canvas.height = Math.floor(h * dpr);
+        const targetCw = Math.floor(w * dpr);
+        const targetCh = Math.floor(h * dpr);
+        if (this.canvas.width !== targetCw || this.canvas.height !== targetCh) {
+          this.canvas.width = targetCw;
+          this.canvas.height = targetCh;
+        }
         this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       this._renderOverlay();
@@ -1924,6 +1940,7 @@
         this.draftDrawing = null;
         this.crosshairPos = null;
         this.placementStep = 0;
+        this._ignoreClickUntil = performance.now() + 450;
         document.getElementById('toolPlaceBanner')?.classList.add('hidden');
         this.selectedDrawingId = obj.id;
         window.TVUI?.setActiveTool?.('cursor');
@@ -2273,6 +2290,7 @@
         window.TVUI?.closeAllPopovers?.();
         if (!this.isDrawingModeActive() && !this.selectedDrawingId && !this.replaySelecting) return;
         e.preventDefault();
+        this._ignoreClickUntil = performance.now() + 450;
         const rect = this.canvas.getBoundingClientRect();
         if (e.touches[0]) onStart(e.touches[0].clientX - rect.left, e.touches[0].clientY - rect.top);
       }, { passive: false });
@@ -2285,10 +2303,12 @@
       }, { passive: false });
 
       this.canvas.addEventListener('touchend', () => {
+        this._ignoreClickUntil = performance.now() + 450;
         if (mode) onEnd();
       });
 
       this.canvas.addEventListener('mousedown', (e) => {
+        if (performance.now() < this._ignoreClickUntil) return;
         window.TVUI?.closeAllPopovers?.();
         if (!this.isDrawingModeActive() && !this.selectedDrawingId && !this.replaySelecting) return;
         if (e.button !== 0) return;
@@ -2322,6 +2342,7 @@
       }, { capture: true, passive: true });
 
       this.el.addEventListener('touchend', (e) => {
+        if (performance.now() < this._ignoreClickUntil) return;
         if (this.isDrawingModeActive() || this.selectedDrawingId || this.replaySelecting) return;
         if (e.target.closest('.pane-select-btn')) return;
         const t = e.changedTouches?.[0];
@@ -2329,6 +2350,7 @@
         const dt = performance.now() - tapStartTime;
         const dist = Math.hypot(t.clientX - tapStartX, t.clientY - tapStartY);
         if (dt < 380 && dist < 14) {
+          this._ignoreClickUntil = performance.now() + 450;
           const rect = this.el.getBoundingClientRect();
           const hit = this.hitTest(t.clientX - rect.left, t.clientY - rect.top);
           if (hit?.drawing) {
@@ -2341,6 +2363,7 @@
       }, { capture: true, passive: true });
 
       this.el.addEventListener('click', (e) => {
+        if (performance.now() < this._ignoreClickUntil) return;
         window.TVUI?.closeAllPopovers?.();
         if (this.isDrawingModeActive() || this.replaySelecting) return;
         if (e.target.closest('.pane-select-btn')) return;
@@ -2472,14 +2495,14 @@
 
       this.lastBid = null;
       this.lastAsk = null;
-      this.resize();
+      this.resize(true);
 
       const bars = await DataFeed.loadHistory(this.sym, this.tf);
       if (rId !== this.reqId) return;
 
       this.fullBars = bars;
       this.bars = [...bars];
-      this.resize();
+      this.resize(true);
       this.resetPriceScale();
       this.pushBarsToSeries();
 
