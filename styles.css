@@ -181,10 +181,36 @@ html, body {
 }
 .auth-field input:focus { border-color: var(--tv-blue); }
 
+.auth-forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -4px 0 12px;
+}
+.auth-forgot-btn {
+  background: none;
+  border: none;
+  color: var(--tv-blue);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.auth-forgot-btn:active { opacity: 0.75; }
+
 .auth-error {
   background: rgba(242, 54, 69, 0.14);
   border: 1px solid #F23645;
   color: #F23645;
+  font-size: 11px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  line-height: 1.4;
+}
+.auth-success {
+  background: rgba(8, 153, 129, 0.14);
+  border: 1px solid #089981;
+  color: #089981;
   font-size: 11px;
   padding: 9px 10px;
   border-radius: 8px;
@@ -1491,110 +1517,268 @@ body.zen-fullscreen .fs-unified-pill {
   cursor: pointer;
 }
 
-/* ================= MENU & SETTINGS ================= */
+/* ================= MENU & SETTINGS (POLISHED MODERN UI) ================= */
 .tv-menu-topbar {
-  height: 48px;
+  height: 52px;
   padding: 0 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   background: var(--bg-main);
+  border-bottom: 1px solid var(--border-col);
   flex-shrink: 0;
 }
 .tv-top-icon {
-  width: 34px;
-  height: 34px;
-  background: transparent;
-  border: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-col);
   color: var(--text-primary);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
 }
-.tv-top-icon svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 1.7; }
-.tv-menu-scroll { flex: 1; overflow-y: auto; overscroll-behavior-y: contain; padding: 6px 14px 28px; }
-.tv-profile-card { background: var(--bg-card); border: 1px solid var(--border-col); border-radius: 14px; padding: 15px; margin-bottom: 12px; }
-.tv-profile-top { display: flex; align-items: center; gap: 13px; padding-bottom: 14px; }
-.tv-avatar-img { width: 50px; height: 50px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
-.tv-avatar {
-  width: 50px;
-  height: 50px;
+.tv-top-icon:active {
+  background: var(--hover-fill);
+  transform: scale(0.96);
+}
+.tv-top-icon svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+
+.tv-menu-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 12px 14px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* API Key banner card inside Menu */
+#menuTwelveDataApiRow {
+  margin: 0 !important;
+  padding: 13px 14px !important;
+  border-radius: 14px !important;
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-col) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  transition: background 0.15s ease;
+}
+#menuTwelveDataApiRow:active {
+  background: var(--hover-fill) !important;
+}
+
+/* Profile Card */
+.tv-profile-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-col);
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 0;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.08);
+}
+.tv-profile-top {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-col);
+}
+.tv-avatar-img {
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
-  background: #6C6394;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 2px solid var(--tv-blue);
+}
+.tv-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2962FF, #6C6394);
   color: #FFFFFF;
   font-size: 21px;
-  font-weight: 700;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(41, 98, 255, 0.25);
 }
 .tv-user-meta { flex: 1; min-width: 0; }
-.tv-username { font-size: 16px; font-weight: 700; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-username {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tv-badge {
   display: inline-block;
   margin-top: 5px;
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.6px;
-  color: var(--text-muted);
-  border: 1px dashed var(--border-col);
-  padding: 2px 7px;
-  border-radius: 4px;
+  letter-spacing: 0.7px;
+  color: var(--tv-blue);
+  background: rgba(41, 98, 255, 0.12);
+  border: 1px solid rgba(41, 98, 255, 0.35);
+  padding: 2px 8px;
+  border-radius: 99px;
 }
-.tv-chevron { color: var(--text-muted); font-size: 19px; }
-.tv-stats-row { display: grid; grid-template-columns: repeat(3, 1fr); padding-top: 6px; }
-.tv-stat strong { display: block; font-size: 15px; color: var(--text-primary); }
-.tv-stat span { font-size: 11px; color: var(--text-muted); }
+.tv-chevron { color: var(--text-muted); font-size: 18px; font-weight: 600; }
 
-.tv-dual-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+.tv-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding-top: 12px;
+  text-align: center;
+}
+.tv-stat {
+  position: relative;
+}
+.tv-stat:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 15%;
+  bottom: 15%;
+  width: 1px;
+  background: var(--border-col);
+}
+.tv-stat strong { display: block; font-size: 16px; font-weight: 800; color: var(--text-primary); }
+.tv-stat span { font-size: 11px; color: var(--text-muted); margin-top: 2px; display: block; }
+
+/* Dual Action Cards */
+.tv-dual-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 0; }
 .tv-mini-card {
   background: var(--bg-card);
   border: 1px solid var(--border-col);
   border-radius: 14px;
-  padding: 13px;
+  padding: 14px;
   text-align: left;
   color: var(--text-primary);
   cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.tv-mini-card:active {
+  background: var(--hover-fill);
+  transform: scale(0.98);
 }
 .tv-mini-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.tv-card-icon { font-size: 17px; color: var(--text-muted); }
-.tv-mini-card strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.tv-card-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: var(--tv-blue);
+}
+.tv-mini-card strong { display: block; font-size: 14px; font-weight: 700; margin-bottom: 3px; }
 .tv-mini-card p { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
 
-.tv-menu-list { margin-bottom: 12px; border-bottom: 1px solid var(--border-col); }
+/* Grouped List Containers (Menu & Settings) */
+.tv-menu-list {
+  background: var(--bg-card);
+  border: 1px solid var(--border-col);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
 .tv-list-row {
   width: 100%;
   background: transparent;
   border: none;
+  border-bottom: 1px solid var(--border-col);
   color: var(--text-primary);
-  padding: 14px 4px;
+  padding: 14px 15px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 14px;
+  font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: background 0.15s ease;
 }
-.tv-row-left { display: flex; align-items: center; gap: 11px; }
-.tv-row-right { color: var(--text-muted); font-size: 13px; }
+.tv-list-row:last-child {
+  border-bottom: none;
+}
+.tv-list-row:active {
+  background: var(--hover-fill);
+}
+.tv-row-left { display: flex; align-items: center; gap: 12px; }
+.tv-row-right { color: var(--text-muted); font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 4px; }
 
+/* Sign Out & Delete Account Card Buttons */
 .tv-signout-row {
   width: 100%;
-  background: transparent;
-  border: none;
+  background: rgba(242, 54, 69, 0.09);
+  border: 1px solid rgba(242, 54, 69, 0.28);
+  border-radius: 14px;
   color: var(--bear);
   font-size: 14px;
-  font-weight: 600;
-  padding: 14px 4px;
-  text-align: left;
+  font-weight: 700;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   cursor: pointer;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+.tv-signout-row:active {
+  background: rgba(242, 54, 69, 0.18);
+  transform: scale(0.99);
 }
 
-.tv-settings-header { padding: 10px 16px 6px; background: var(--bg-main); flex-shrink: 0; }
-.tv-back-btn { background: transparent; border: none; color: var(--text-primary); font-size: 23px; margin-bottom: 6px; cursor: pointer; }
-.tv-settings-header h2 { font-size: 26px; font-weight: 700; }
+/* Settings Header */
+.tv-settings-header {
+  padding: 12px 14px;
+  background: var(--bg-main);
+  border-bottom: 1px solid var(--border-col);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.tv-back-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-col);
+  color: var(--text-primary);
+  font-size: 18px;
+  margin-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.tv-back-btn:active {
+  background: var(--hover-fill);
+}
+.tv-settings-header h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
+
+/* Candles Color Card inside Settings */
+#candleColorsSettingCard {
+  margin: 0 !important;
+  padding: 14px 15px !important;
+  border-radius: 14px !important;
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-col) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
 
 /* Theme Picker Cards */
 .theme-cards-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding-top: 12px; }
@@ -1757,6 +1941,8 @@ table.tv-table th { text-align: left; color: var(--text-muted); padding: 5px; bo
 table.tv-table td { padding: 6px 5px; border-bottom: 1px solid var(--border-col); }
 
 .toast-pill { position: fixed; top: 46px; left: 50%; transform: translateX(-50%); background: var(--tv-blue); color: #fff; padding: 5px 12px; border-radius: 5px; font-size: 11px; font-weight: 600; z-index: 190; display: none; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35); }
+
+/* Hide TradingView attribution logo on chart */
 #tv-attr-logo {
   display: none !important;
 }
