@@ -2,6 +2,7 @@
    APP.JS — Supercharts Controller, Bull/Bear Wick & Chart Background Color
             Settings, Line Angle Snap Button (0°/45°/90°/135°/180°/225°/270°/315°),
             Quick Lock Button Before Settings Icon in Tool Settings Bar,
+            Timeframe-Aware Tool Templates Visibility Filter,
             Long-Press Movable Tool Settings & Color Palette (Persistent Save),
             Account & Profile Detail Modal (Login Info, Edit Name & Gallery Photo),
             Password Reset + Guest Mode + Verified Gmail & Google Sign-In,
@@ -1068,6 +1069,7 @@
     if (toolPlaceText) toolPlaceText.textContent = 'Move line & tap to set Price Alert';
     toolPlaceBanner?.classList.remove('hidden');
   }
+
   function ensureNotificationsManagerModal() {
     let modal = document.getElementById('notificationsManagerModal');
     if (modal) return modal;
@@ -3256,7 +3258,7 @@
 
     const settingsBtn = document.getElementById('objSettingsModalBtn');
     if (settingsBtn && settingsBtn.parentNode === objEditBar) {
-      if (btn.previousElementSibling !== settingsBtn) {
+      if (btn.nextElementSibling !== settingsBtn) {
         objEditBar.insertBefore(btn, settingsBtn);
       }
     } else if (btn.parentNode !== objEditBar) {
@@ -3350,6 +3352,14 @@
   let pendingTemplateSnapshot = null;
   let pendingTemplateToolType = null;
   let currentTplMenuToolType = 'trend';
+
+  function isTemplateVisibleOnTf(snap, tfSec) {
+    if (!snap || typeof snap !== 'object') return false;
+    if (snap.visibleAllTfs === false && Array.isArray(snap.visibleTfs)) {
+      return snap.visibleTfs.map(String).includes(String(tfSec));
+    }
+    return true;
+  }
 
   function getToolStyleSnapshot(d) {
     return {
@@ -3451,14 +3461,25 @@
     purgeDeletedFromStore();
     const map = TVStore.toolTemplates[toolType];
     if (!map || typeof map !== 'object') return;
+    const curTf = String(activePane()?.tf || '60');
     const keys = Object.keys(map);
-    const idx = keys.indexOf(tplName);
-    if (idx === -1) return;
-    const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= keys.length) return;
+    const visibleKeys = keys.filter(
+      k => !deletedTemplateTombstones.has(makeTplTombstoneKey(toolType, k)) && isTemplateVisibleOnTf(map[k], curTf)
+    );
+    const visIdx = visibleKeys.indexOf(tplName);
+    if (visIdx === -1) return;
+    const targetVisIdx = visIdx + delta;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleKeys.length) return;
+
+    const swapTargetName = visibleKeys[targetVisIdx];
+    const fullFromIdx = keys.indexOf(tplName);
+    const fullToIdx = keys.indexOf(swapTargetName);
+    if (fullFromIdx === -1 || fullToIdx === -1) return;
+
     const nextKeys = [...keys];
-    const [picked] = nextKeys.splice(idx, 1);
-    nextKeys.splice(targetIdx, 0, picked);
+    nextKeys[fullFromIdx] = swapTargetName;
+    nextKeys[fullToIdx] = tplName;
+
     const reordered = {};
     nextKeys.forEach(k => { reordered[k] = map[k]; });
     TVStore.toolTemplates[toolType] = reordered;
@@ -3509,18 +3530,25 @@
     const headEl = document.getElementById('toolTplHeaderTitle');
     if (!listEl) return;
     const p = activePane();
+    const curTf = String(p?.tf || '60');
     const d = p.drawings.find(x => x.id === p.selectedDrawingId);
     const toolType = d?.type || currentTplMenuToolType || 'trend';
     currentTplMenuToolType = toolType;
     const meta = TVStore.drawingCatalog.find(t => t.id === toolType);
     if (headEl) headEl.textContent = `${meta ? meta.name : toolType} Templates`;
 
-    const names = Object.keys(TVStore.getTemplatesForTool(toolType)).filter(
+    const tplMap = TVStore.getTemplatesForTool(toolType);
+    const allSavedNames = Object.keys(tplMap).filter(
       name => !deletedTemplateTombstones.has(makeTplTombstoneKey(toolType, name))
     );
+    const names = allSavedNames.filter(name => isTemplateVisibleOnTf(tplMap[name], curTf));
 
     if (!names.length) {
-      listEl.innerHTML = `<div style="padding:10px;color:var(--text-muted);text-align:center;font-size:11px;">No ${meta ? meta.name : toolType} templates</div>`;
+      const tfLabel = TVStore.getTfLabel(curTf);
+      const emptyMsg = allSavedNames.length
+        ? `No ${meta ? meta.name : toolType} templates for ${tfLabel}`
+        : `No ${meta ? meta.name : toolType} templates`;
+      listEl.innerHTML = `<div style="padding:10px;color:var(--text-muted);text-align:center;font-size:11px;">${emptyMsg}</div>`;
       return;
     }
 
@@ -3588,7 +3616,18 @@
     const p = activePane();
     const d = p.drawings.find(x => x.id === p.selectedDrawingId);
     if (!d) return;
-    pendingTemplateSnapshot = getToolStyleSnapshot(d);
+
+    const snap = getToolStyleSnapshot(d);
+    const editModal = document.getElementById('drawingEditModal');
+    if (editModal && editModal.classList.contains('open')) {
+      const visAll = !!document.getElementById('deVisAllChk')?.checked;
+      snap.visibleAllTfs = visAll;
+      snap.visibleTfs = visAll
+        ? null
+        : [...editModal.querySelectorAll('#deVisTfGrid input[data-vistf]:checked')].map(cb => String(cb.dataset.vistf));
+    }
+
+    pendingTemplateSnapshot = snap;
     pendingTemplateToolType = d.type;
     toolTplPopover?.classList.remove('open');
     const inp = document.getElementById('tplSaveInputBox');
@@ -3829,7 +3868,6 @@
       updateObjectEditBar(); p.scheduleOverlayDraw();
     };
   }
-
   let draftEditLineCol = '#2962FF', draftEditFillCol = 'rgba(41, 98, 255, 0.2)', draftEditTextCol = '#D1D4DC';
   let draftPosTpCol = 'rgba(8, 153, 129, 0.25)', draftPosSlCol = 'rgba(242, 54, 69, 0.25)';
   let draftTextBold = true, draftTextItalic = false;
@@ -4348,6 +4386,10 @@
       const visAll = !!document.getElementById('deVisAllChk')?.checked;
       d.visibleAllTfs = visAll;
       d.visibleTfs = visAll ? null : [...editModal.querySelectorAll('#deVisTfGrid input[data-vistf]:checked')].map(cb => cb.dataset.vistf);
+
+      if (!p.isDrawingVisibleOnCurrentTf(d)) {
+        p.selectedDrawingId = null;
+      }
 
       TVHistory?.saveBefore(p, beforeArr);
       updateObjectEditBar();
@@ -4952,8 +4994,19 @@
   function switchTimeframe(tfSec) {
     const tfStr = String(tfSec);
     const targets = TVStore.syncTf ? panes.filter(p => !p.el.classList.contains('hidden')) : [activePane()];
-    targets.forEach(p => { p.tf = tfStr; p.startFeed(true); });
-    updateMiniWheelLabels(); persistWorkspaceNow();
+    targets.forEach(p => {
+      p.tf = tfStr;
+      if (p.selectedDrawingId) {
+        const selD = p.drawings.find(x => x.id === p.selectedDrawingId);
+        if (selD && !p.isDrawingVisibleOnCurrentTf(selD)) {
+          p.selectedDrawingId = null;
+        }
+      }
+      p.startFeed(true);
+    });
+    updateObjectEditBar();
+    updateMiniWheelLabels();
+    persistWorkspaceNow();
   }
 
   const topSymBtn = document.getElementById('topSymTitleBtn');
