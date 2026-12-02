@@ -3,8 +3,8 @@
                Per-Gmail & Guest Isolated Vault, Technical Indicators Math,
                Real DataFeed (Twelve Data API 5,000-Bar Deep History +
                Unlimited Left-Scroll Pagination + Latest OHLC Sync +
-               Weekend/Flat Candle Removal + Binance Crypto), Full Drawing
-               Catalog, MT5 Engine & CSV Exporter
+               Weekend/Flat Candle Removal + Binance Crypto), Full TradingView
+               Drawing Catalog, MT5 Engine & CSV Exporter
    ============================================================================ */
 
 (function () {
@@ -57,7 +57,7 @@
   });
 
   /* --------------------------------------------------------------------------
-     2. CENTRAL STORE & CATALOGS
+     2. CENTRAL STORE & COMPLETE TRADINGVIEW CATALOGS
      -------------------------------------------------------------------------- */
   const STORAGE_KEYS = {
     WATCHLIST: 'tvfb_watchlist_v2',
@@ -106,47 +106,122 @@
   };
 
   const DRAWING_CATALOG = [
-    { id: 'trend', name: 'Trend Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="4"/><circle cx="4" cy="20" r="2"/><circle cx="20" cy="4" r="2"/></svg>` },
-    { id: 'ray', name: 'Ray', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="18" x2="21" y2="5"/><circle cx="4" cy="18" r="2"/></svg>` },
-    { id: 'infoline', name: 'Info Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="19" x2="20" y2="5"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="5" r="2"/></svg>` },
-    { id: 'extendedline', name: 'Extended Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="21" x2="22" y2="3"/></svg>` },
-    { id: 'trendangle', name: 'Trend Angle', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="18" x2="20" y2="18" stroke-dasharray="2 2"/><line x1="4" y1="18" x2="19" y2="6"/></svg>` },
-    { id: 'hline', name: 'Horizontal Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="12" x2="22" y2="12"/><circle cx="12" cy="12" r="2"/></svg>` },
-    { id: 'hray', name: 'Horizontal Ray', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><line x1="7" y1="12" x2="22" y2="12"/></svg>` },
-    { id: 'vline', name: 'Vertical Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="2" x2="12" y2="22"/><circle cx="12" cy="12" r="2"/></svg>` },
-    { id: 'crossline', name: 'Cross Line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/></svg>` },
-    { id: 'channel', name: 'Parallel Channel', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="15" x2="19" y2="4"/><line x1="5" y1="20" x2="21" y2="9"/></svg>` },
+    // 1. TOOLS TAB (Screenshot 1)
+    { id: 'measure', name: 'Measure', cat: 'Tools', svg: `<svg viewBox="0 0 24 24"><path d="M21.3 8.7 8.7 21.3c-.8.8-2 .8-2.8 0L2.7 18.1c-.8-.8-.8-2 0-2.8L15.3 2.7c.8-.8 2-.8 2.8 0l3.2 3.2c.8.8.8 2 0 2.8Z"/><line x1="7" y1="11" x2="9" y2="13"/><line x1="10" y1="8" x2="12" y2="10"/><line x1="13" y1="5" x2="15" y2="7"/></svg>` },
+    { id: 'eraser', name: 'Eraser', cat: 'Tools', svg: `<svg viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M5 14l9-9 5 5-9 9H7l-2-2v-3z"/></svg>` },
+    { id: 'keep_drawing', name: 'Keep drawing', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7H12v-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18"/><rect x="14" y="15" width="6" height="5" rx="1"/></svg>` },
+    { id: 'hide_all_drawings', name: 'Hide drawings', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/><line x1="4" y1="20" x2="20" y2="4"/></svg>` },
+    { id: 'lock_all_drawings', name: 'Lock all drawings', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` },
+    { id: 'magnet_mode', name: 'Weak magnet', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><path d="M6 4v8a6 6 0 0 0 12 0V4"/><line x1="6" y1="8" x2="9" y2="8"/><line x1="15" y1="8" x2="18" y2="8"/></svg>` },
+    { id: 'remove_all_drawings', name: 'Remove all drawings', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>` },
+    { id: 'zoom_in', name: 'Zoom In', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>` },
+    { id: 'zoom_out', name: 'Zoom Out', cat: 'Tools', isAction: true, svg: `<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>` },
+
+    // 2. TREND TOOLS TAB (Screenshot 2)
+    { id: 'trend', name: 'Trendline', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="4"/><circle cx="4" cy="20" r="2"/><circle cx="20" cy="4" r="2"/></svg>` },
+    { id: 'ray', name: 'Ray', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="18" x2="21" y2="5"/><circle cx="4" cy="18" r="2"/><circle cx="12" cy="12" r="2"/></svg>` },
+    { id: 'infoline', name: 'Info line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="19" x2="18" y2="5"/><circle cx="4" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><rect x="14" y="13" width="6" height="5" rx="1"/></svg>` },
+    { id: 'extendedline', name: 'Extended line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="21" x2="22" y2="3"/><circle cx="8" cy="15.5" r="2"/><circle cx="16" cy="8.5" r="2"/></svg>` },
+    { id: 'trendangle', name: 'Trend angle', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="18" x2="20" y2="18"/><line x1="4" y1="18" x2="19" y2="6"/><path d="M11 18a7 7 0 0 0-2-4.8"/></svg>` },
+    { id: 'hline', name: 'Horizontal line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="12" x2="22" y2="12"/><circle cx="12" cy="12" r="2"/></svg>` },
+    { id: 'hray', name: 'Horizontal ray', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><line x1="7" y1="12" x2="22" y2="12"/></svg>` },
+    { id: 'vline', name: 'Vertical line', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="2" x2="12" y2="22"/><circle cx="12" cy="12" r="2"/></svg>` },
+    { id: 'crossline', name: 'Crossline', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="2" y1="12" x2="22" y2="12"/><line x1="12" y1="2" x2="12" y2="22"/><circle cx="12" cy="12" r="2"/></svg>` },
+    { id: 'channel', name: 'Parallel channel', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="15" x2="19" y2="4"/><line x1="5" y1="20" x2="21" y2="9"/></svg>` },
+    { id: 'regression_trend', name: 'Regression trend', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="16" x2="20" y2="6"/><line x1="4" y1="20" x2="20" y2="10"/><line x1="4" y1="18" x2="20" y2="8" stroke-dasharray="2 2"/><line x1="4" y1="16" x2="4" y2="20"/><line x1="20" y1="6" x2="20" y2="10"/></svg>` },
+    { id: 'flat_top_bottom', name: 'Flat top/bottom', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="18" x2="20" y2="12"/><circle cx="4" cy="8" r="1.5"/><circle cx="20" cy="8" r="1.5"/><circle cx="20" cy="12" r="1.5"/></svg>` },
+    { id: 'disjoint_channel', name: 'Disjoint channel', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="10" x2="20" y2="5"/><line x1="4" y1="15" x2="20" y2="20"/><circle cx="4" cy="10" r="1.5"/><circle cx="20" cy="5" r="1.5"/><circle cx="20" cy="20" r="1.5"/></svg>` },
     { id: 'pitchfork', name: 'Pitchfork', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="4"/><line x1="10" y1="6" x2="21" y2="17"/><line x1="6" y1="10" x2="17" y2="21"/></svg>` },
-    { id: 'fib', name: 'Fib Retracement', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="5" x2="21" y2="5"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="3" y1="20" x2="21" y2="20"/></svg>` },
-    { id: 'fibext', name: 'Trend-Based Fib Ext', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="18" x2="12" y2="6"/><line x1="12" y1="6" x2="21" y2="14"/></svg>` },
-    { id: 'fibchannel', name: 'Fib Channel', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="14" x2="20" y2="4"/><line x1="3" y1="18" x2="20" y2="8"/><line x1="3" y1="22" x2="20" y2="12"/></svg>` },
-    { id: 'gannbox', name: 'Gann Box', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><line x1="4" y1="4" x2="20" y2="20"/><line x1="20" y1="4" x2="4" y2="20"/></svg>` },
-    { id: 'rect', name: 'Rectangle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg>` },
-    { id: 'circle', name: 'Circle / Ellipse', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>` },
-    { id: 'triangle', name: 'Triangle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polygon points="12,4 21,19 3,19"/></svg>` },
-    { id: 'curve', name: 'Curve / Arc', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M4 18 Q 12 4 20 18" fill="none"/></svg>` },
-    { id: 'path', name: 'Path', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polyline points="4,17 9,8 15,15 20,6"/><circle cx="20" cy="6" r="2"/></svg>` },
-    { id: 'xabcd', name: 'XABCD Pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,17 7,7 12,14 17,5 21,16"/></svg>` },
-    { id: 'cypher', name: 'Cypher Pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,16 8,6 13,13 17,9 21,17"/></svg>` },
-    { id: 'elliott12345', name: 'Elliott Impulse (12345)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,18 7,9 10,14 15,5 18,12 21,4"/></svg>` },
-    { id: 'elliottabc', name: 'Elliott Correction (ABC)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="4,7 10,18 15,11 20,19"/></svg>` },
-    { id: 'headshoulders', name: 'Head & Shoulders', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="2,16 6,11 9,14 12,6 15,14 18,11 22,16"/></svg>` },
-    { id: 'long', name: 'Long Position', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" fill="rgba(8,153,129,0.25)"/><rect x="4" y="11" width="16" height="9" fill="rgba(242,54,69,0.25)"/><line x1="4" y1="11" x2="20" y2="11"/></svg>` },
-    { id: 'short', name: 'Short Position', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="9" fill="rgba(242,54,69,0.25)"/><rect x="4" y="13" width="16" height="7" fill="rgba(8,153,129,0.25)"/><line x1="4" y1="13" x2="20" y2="13"/></svg>` },
+    { id: 'schiff_pitchfork', name: 'Schiff pitchfork', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="16" x2="20" y2="5"/><line x1="9" y1="7" x2="21" y2="16"/><line x1="5" y1="12" x2="17" y2="21"/></svg>` },
+    { id: 'mod_schiff_pitchfork', name: 'Modified Schiff pitchfork', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="18" x2="20" y2="6"/><line x1="11" y1="6" x2="21" y2="16"/><line x1="6" y1="11" x2="16" y2="21"/></svg>` },
+    { id: 'inside_pitchfork', name: 'Inside pitchfork', cat: 'Trend', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="19" x2="16" y2="4"/><line x1="10" y1="18" x2="19" y2="6"/><line x1="4" y1="14" x2="13" y2="3"/></svg>` },
+
+    // 3. GANN AND FIBONACCI TAB (Screenshot 3)
+    { id: 'fib', name: 'Fib retracement', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="5" x2="21" y2="5"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="3" y1="20" x2="21" y2="20"/></svg>` },
+    { id: 'fibext', name: 'Trend-based fib extension', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><polyline points="4,15 11,6 16,12"/><line x1="9" y1="15" x2="21" y2="15"/><line x1="9" y1="19" x2="21" y2="19"/></svg>` },
+    { id: 'fibchannel', name: 'Fib channel', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="3" y1="14" x2="20" y2="4"/><line x1="3" y1="18" x2="20" y2="8"/><line x1="3" y1="22" x2="20" y2="12"/></svg>` },
+    { id: 'fib_timezone', name: 'Fib time zone', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="14" y1="4" x2="14" y2="20"/><line x1="20" y1="4" x2="20" y2="20"/></svg>` },
+    { id: 'fib_speed_fan', name: 'Fib speed resistance fan', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14"/><line x1="5" y1="19" x2="19" y2="5"/><line x1="5" y1="19" x2="19" y2="11"/><line x1="5" y1="19" x2="13" y2="5"/></svg>` },
+    { id: 'fib_trend_time', name: 'Trend-based fib time', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><polyline points="4,9 9,17 14,12"/><line x1="14" y1="4" x2="14" y2="20"/><line x1="18" y1="4" x2="18" y2="20"/><line x1="21" y1="4" x2="21" y2="20"/></svg>` },
+    { id: 'fib_circles', name: 'Fib circles', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2.5"/></svg>` },
+    { id: 'fib_spiral', name: 'Fib spiral', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><path d="M12 12c0-1.5 1.5-2.5 3-2.5 2.5 0 4 2 4 4.5 0 3.5-3 6-6.5 6-4.5 0-8-3.5-8-8 0-5.5 4.5-9.5 10-9.5"/></svg>` },
+    { id: 'fib_speed_arcs', name: 'Fib speed resistance arcs', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><path d="M4 8a8 8 0 0 0 16 0"/><path d="M7 8a5 5 0 0 0 10 0"/><path d="M10 8a2 2 0 0 0 4 0"/></svg>` },
+    { id: 'fib_wedge', name: 'Fib wedge', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="19" x2="6" y2="5"/><line x1="6" y1="19" x2="20" y2="19"/><path d="M6 9a10 10 0 0 1 10 10"/><path d="M6 13a6 6 0 0 1 6 6"/></svg>` },
+    { id: 'pitchfan', name: 'Pitchfan', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="18" x2="19" y2="6"/><line x1="5" y1="18" x2="20" y2="11"/><line x1="5" y1="18" x2="14" y2="4"/><line x1="5" y1="18" x2="20" y2="16"/></svg>` },
+    { id: 'gannbox', name: 'Gann box', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="12" y1="4" x2="12" y2="20"/></svg>` },
+    { id: 'gann_fixed_square', name: 'Gann fixed square', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><line x1="4" y1="4" x2="20" y2="20"/><line x1="20" y1="4" x2="4" y2="20"/><circle cx="12" cy="12" r="5"/></svg>` },
+    { id: 'gann_square', name: 'Gann square', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16"/><line x1="4" y1="20" x2="20" y2="4"/><line x1="4" y1="12" x2="12" y2="4"/><line x1="12" y1="20" x2="20" y2="12"/></svg>` },
+    { id: 'gann_fan', name: 'Gann fan', cat: 'Fib & Gann', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="19" x2="11" y2="4"/><line x1="4" y1="19" x2="16" y2="5"/><line x1="4" y1="19" x2="20" y2="9"/><line x1="4" y1="19" x2="20" y2="15"/><line x1="4" y1="19" x2="20" y2="19"/></svg>` },
+
+    // 4. PATTERNS TAB (Screenshot 4)
+    { id: 'xabcd', name: 'XABCD pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,17 7,7 12,14 17,5 21,16"/><line x1="7" y1="7" x2="17" y2="5" stroke-dasharray="2 2"/><line x1="3" y1="17" x2="12" y2="14" stroke-dasharray="2 2"/></svg>` },
+    { id: 'cypher', name: 'Cypher pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,16 8,6 13,13 17,9 21,17"/><line x1="8" y1="6" x2="17" y2="9" stroke-dasharray="2 2"/></svg>` },
+    { id: 'headshoulders', name: 'Head and shoulders', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="2,16 6,11 9,14 12,6 15,14 18,11 22,16"/><line x1="4" y1="14" x2="20" y2="14" stroke-dasharray="2 2"/></svg>` },
+    { id: 'abcd', name: 'ABCD pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="4,17 9,7 15,15 20,6"/><line x1="4" y1="17" x2="15" y2="15" stroke-dasharray="2 2"/><line x1="9" y1="7" x2="20" y2="6" stroke-dasharray="2 2"/></svg>` },
+    { id: 'triangle_pattern', name: 'Triangle pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polygon points="5,6 20,12 5,18"/><polyline points="5,6 10,16 14,9 20,12"/></svg>` },
+    { id: 'three_drives', name: 'Three drives pattern', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,18 6,11 9,15 12,8 15,13 18,5 21,11"/></svg>` },
+    { id: 'elliott12345', name: 'Elliott impulse wave (12345)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,18 7,9 10,14 15,5 18,12 21,4"/></svg>` },
+    { id: 'elliottabc', name: 'Elliott correction wave (ABC)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="4,7 10,18 15,11 20,19"/></svg>` },
+    { id: 'elliott_triangle', name: 'Elliott triangle wave (ABCDE)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,17 7,7 11,16 15,9 18,14 21,11"/></svg>` },
+    { id: 'elliott_double_combo', name: 'Elliott double combo (WXY)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="3,16 8,8 13,15 19,7"/></svg>` },
+    { id: 'elliott_triple_combo', name: 'Elliott triple combo (WXYXZ)', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><polyline points="2,17 6,9 10,16 14,8 18,15 22,7"/></svg>` },
+    { id: 'cyclic_lines', name: 'Cyclic lines', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"/><line x1="10" y1="4" x2="10" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/><line x1="20" y1="4" x2="20" y2="20"/></svg>` },
+    { id: 'time_cycles', name: 'Time cycles', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><path d="M3 16a4.5 4.5 0 0 1 9 0"/><path d="M12 16a4.5 4.5 0 0 1 9 0"/></svg>` },
+    { id: 'sine_line', name: 'Sine line', cat: 'Patterns', svg: `<svg viewBox="0 0 24 24"><path d="M3 12c2.5-7 6.5-7 9 0s6.5 7 9 0"/></svg>` },
+
+    // 5. FORECASTING AND MEASUREMENT TAB (Screenshot 5)
+    { id: 'long', name: 'Long position', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="7" fill="rgba(8,153,129,0.25)"/><rect x="4" y="11" width="16" height="9" fill="rgba(242,54,69,0.25)"/><line x1="4" y1="11" x2="20" y2="11"/></svg>` },
+    { id: 'short', name: 'Short position', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="9" fill="rgba(242,54,69,0.25)"/><rect x="4" y="13" width="16" height="7" fill="rgba(8,153,129,0.25)"/><line x1="4" y1="13" x2="20" y2="13"/></svg>` },
     { id: 'forecast', name: 'Forecast', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><polyline points="3,17 11,11 20,6"/><polyline points="16,6 20,6 20,10"/></svg>` },
-    { id: 'measure', name: 'Price & Date Range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" stroke-dasharray="3 2"/><line x1="4" y1="12" x2="20" y2="12"/></svg>` },
-    { id: 'daterange', name: 'Date Range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="18"/></svg>` },
-    { id: 'pricerange', name: 'Price Range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="5" x2="18" y2="5"/><line x1="6" y1="19" x2="18" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/></svg>` },
+    { id: 'bar_pattern', name: 'Bars pattern', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="6" y2="18"/><rect x="4.5" y="9" width="3" height="6"/><line x1="12" y1="4" x2="12" y2="16"/><rect x="10.5" y="7" width="3" height="6"/><line x1="18" y1="8" x2="18" y2="20"/><rect x="16.5" y="11" width="3" height="6"/></svg>` },
+    { id: 'ghost_feed', name: 'Ghost feed', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><line x1="7" y1="8" x2="7" y2="18" stroke-dasharray="2 2"/><rect x="5.5" y="10" width="3" height="5"/><line x1="15" y1="5" x2="15" y2="15" stroke-dasharray="2 2"/><rect x="13.5" y="7" width="3" height="5"/></svg>` },
+    { id: 'sector', name: 'Projection / Sector', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><path d="M5 19V5A14 14 0 0 1 19 19Z"/></svg>` },
+    { id: 'anchored_vwap', name: 'Anchored VWAP', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><circle cx="6" cy="14" r="2"/><path d="M6 14C10 13 14 9 20 6"/></svg>` },
+    { id: 'fixed_volume_profile', name: 'Fixed range volume profile', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"/><line x1="19" y1="4" x2="19" y2="20"/><rect x="5" y="6" width="7" height="2.5"/><rect x="5" y="10.5" width="11" height="2.5"/><rect x="5" y="15" width="6" height="2.5"/></svg>` },
+    { id: 'anchored_volume_profile', name: 'Anchored volume profile', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><rect x="9" y="6" width="8" height="2.5"/><rect x="9" y="10.5" width="11" height="2.5"/><rect x="9" y="15" width="6" height="2.5"/></svg>` },
+    { id: 'pricerange', name: 'Price range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="5" x2="18" y2="5"/><line x1="6" y1="19" x2="18" y2="19"/><line x1="12" y1="5" x2="12" y2="19"/></svg>` },
+    { id: 'daterange', name: 'Date range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12"/><line x1="8" y1="6" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="18"/></svg>` },
+    { id: 'measure_range', name: 'Date and price range', cat: 'Prediction', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12"/><line x1="12" y1="6" x2="12" y2="18"/><line x1="4" y1="12" x2="20" y2="12"/></svg>` },
+
+    // 6. GEOMETRIC SHAPES TAB (Screenshot 6)
+    { id: 'brush', name: 'Brush', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M18 4l2 2-9 9-3 1 1-3 9-9z"/><path d="M4 20c2-2 4-1 5-3"/></svg>` },
+    { id: 'highlighter', name: 'Highlighter', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><rect x="6" y="13" width="12" height="5" rx="1" transform="rotate(-35 12 15)"/><line x1="4" y1="20" x2="10" y2="20"/></svg>` },
+    { id: 'arrow_marker', name: 'Arrow marker', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M5 19L19 5"/><polyline points="11 5 19 5 19 13"/></svg>` },
+    { id: 'arrow', name: 'Arrow', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="20" x2="20" y2="4"/><polyline points="12 4 20 4 20 12"/></svg>` },
+    { id: 'arrowup', name: 'Arrow mark up', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6,11 12,5 18,11"/></svg>` },
+    { id: 'arrowdown', name: 'Arrow mark down', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="6,13 12,19 18,13"/></svg>` },
+    { id: 'rect', name: 'Rectangle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg>` },
+    { id: 'rotated_rect', name: 'Rotated rectangle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polygon points="12,3 21,12 12,21 3,12"/></svg>` },
+    { id: 'path', name: 'Path', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polyline points="4,17 9,8 15,15 20,6"/><polyline points="16 6 20 6 20 10"/></svg>` },
+    { id: 'circle', name: 'Circle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>` },
+    { id: 'ellipse', name: 'Ellipse', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="5.5"/></svg>` },
+    { id: 'polyline', name: 'Polyline', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polygon points="6,5 18,6 20,17 9,19 4,12"/></svg>` },
+    { id: 'triangle', name: 'Triangle', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><polygon points="12,4 21,19 3,19"/></svg>` },
+    { id: 'arc', name: 'Arc', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M5 18C5 9 12 5 19 6"/><line x1="5" y1="18" x2="19" y2="6" stroke-dasharray="2 2"/></svg>` },
+    { id: 'curve', name: 'Curve', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M4 18 Q 12 4 20 18" fill="none"/></svg>` },
+    { id: 'double_curve', name: 'Double curve', cat: 'Shapes', svg: `<svg viewBox="0 0 24 24"><path d="M4 17C8 4 16 20 20 7" fill="none"/></svg>` },
+
+    // 7. ANNOTATION TAB (Screenshot 7)
     { id: 'text', name: 'Text', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="6" x2="19" y2="6"/><line x1="12" y1="6" x2="12" y2="19"/></svg>` },
+    { id: 'anchored_text', name: 'Anchored text', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="16" y2="6"/><line x1="10" y1="6" x2="10" y2="18"/><circle cx="18" cy="16" r="2"/></svg>` },
+    { id: 'note', name: 'Note', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="10" rx="2"/><line x1="12" y1="14" x2="12" y2="20"/><circle cx="12" cy="20" r="1.5"/></svg>` },
+    { id: 'price_note', name: 'Price note', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="10" rx="2"/><line x1="12" y1="14" x2="12" y2="20"/><circle cx="12" cy="20" r="1.5"/></svg>` },
+    { id: 'pin', name: 'Pin', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2"/></svg>` },
+    { id: 'table', name: 'Table', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1"/><line x1="4" y1="10" x2="20" y2="10"/><line x1="4" y1="14.5" x2="20" y2="14.5"/><line x1="10" y1="5" x2="10" y2="19"/></svg>` },
     { id: 'callout', name: 'Callout', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="11" rx="2"/><polyline points="9,15 7,20 12,15"/></svg>` },
-    { id: 'pricelabel', name: 'Price Label', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><polygon points="4,7 17,7 21,12 17,17 4,17"/></svg>` },
-    { id: 'arrowup', name: 'Arrow Up', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="6,11 12,5 18,11"/></svg>` },
-    { id: 'arrowdown', name: 'Arrow Down', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="6,13 12,19 18,13"/></svg>` },
-    { id: 'flag', name: 'Flag Mark', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="4" x2="6" y2="20"/><polygon points="6,5 19,8 6,12"/></svg>` },
-    { id: 'brush', name: 'Brush', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><path d="M18 4l2 2-9 9-3 1 1-3 9-9z"/><path d="M4 20c2-2 4-1 5-3"/></svg>` },
-    { id: 'highlighter', name: 'Highlighter', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="6" y="13" width="12" height="5" rx="1" transform="rotate(-35 12 15)"/><line x1="4" y1="20" x2="10" y2="20"/></svg>` },
-    { id: 'eraser', name: 'Eraser', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><path d="M7 20h10"/><path d="M5 14l9-9 5 5-9 9H7l-2-2v-3z"/></svg>` },
-    { id: 'fullscreen_action', name: 'Fullscreen Mode', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>` }
+    { id: 'comment', name: 'Comment', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><path d="M5 17H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8l-3 3v-2z"/></svg>` },
+    { id: 'pricelabel', name: 'Price label', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><polygon points="4,7 17,7 21,12 17,17 4,17"/></svg>` },
+    { id: 'signpost', name: 'Signpost', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="5"/><line x1="12" y1="14" x2="12" y2="21"/></svg>` },
+    { id: 'flag', name: 'Flag mark', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="6" y1="4" x2="6" y2="20"/><polygon points="6,5 19,8 6,12"/></svg>` },
+    { id: 'image', name: 'Image', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.5"/><polyline points="20 16 15 11 6 19"/></svg>` },
+    { id: 'post', name: 'Post', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>` },
+    { id: 'idea', name: 'Idea', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.8c.7.6 1.2 1.4 1.3 2.2h4.4c.1-.8.6-1.6 1.3-2.2A6 6 0 0 0 12 3z"/></svg>` },
+    { id: 'fullscreen_action', name: 'Fullscreen Mode', cat: 'Annotation', svg: `<svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>` },
+
+    // 8. VISUALS TAB (Screenshot 8)
+    { id: 'emojis', name: 'Emojis', cat: 'Visuals', svg: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="9" cy="10" r="1"/><circle cx="15" cy="10" r="1"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/></svg>` },
+    { id: 'stickers', name: 'Stickers', cat: 'Visuals', svg: `<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 14a3.5 3.5 0 0 0 6 0"/></svg>` },
+    { id: 'icons', name: 'Icons', cat: 'Visuals', svg: `<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>` }
   ];
 
   const CHART_TYPES_CATALOG = [
@@ -242,6 +317,10 @@
     toolTemplates: safeParse(STORAGE_KEYS.TOOL_TEMPLATES, {}),
     starredTools: safeParse(STORAGE_KEYS.STARRED, ['trend', 'rect', 'fib', 'long', 'short', 'text']),
     showFavToolbar: true,
+    keepDrawingMode: false,
+    magnetMode: false,
+    allDrawingsHidden: false,
+    allDrawingsLocked: false,
     activeTool: 'cursor',
     lastToolColor: '#2962FF',
     lastToolFill: 'rgba(41, 98, 255, 0.2)',
@@ -273,6 +352,10 @@
       this.toolTemplates = {};
       this.starredTools = ['trend', 'rect', 'fib', 'long', 'short', 'text'];
       this.showFavToolbar = true;
+      this.keepDrawingMode = false;
+      this.magnetMode = false;
+      this.allDrawingsHidden = false;
+      this.allDrawingsLocked = false;
       this.activeTool = 'cursor';
       this.lastToolColor = '#2962FF';
       this.lastToolFill = 'rgba(41, 98, 255, 0.2)';
