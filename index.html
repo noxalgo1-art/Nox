@@ -455,19 +455,26 @@
     <!-- ================= SETTINGS SCREEN ================= -->
     <section class="main-view" id="view-settings">
       <div class="tv-settings-header">
-        <button type="button" class="tv-back-btn" id="backFromSettingsBtn">←</button>
+        <button type="button" class="tv-back-btn" id="backFromSettingsBtn" aria-label="Back">←</button>
         <h2>Settings</h2>
       </div>
 
-      <div class="tv-menu-scroll">
+      <div class="tv-menu-scroll stg-clean-scroll">
+        <div class="stg-group-label">APPEARANCE &amp; DISPLAY</div>
         <div class="tv-menu-list">
           <button type="button" class="tv-list-row" id="settingThemeRow">
-            <span class="tv-row-left">☾ Theme</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              <span>Theme</span>
+            </span>
             <span class="tv-row-right"><span id="settingThemeValue">Dark</span> ›</span>
           </button>
 
           <div class="tv-list-row">
-            <span class="tv-row-left">◉ Keep Screen On</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+              <span>Keep Screen On</span>
+            </span>
             <label class="tv-toggle">
               <input type="checkbox" id="keepScreenOnToggle" />
               <span class="tv-toggle-slider"></span>
@@ -475,40 +482,61 @@
           </div>
         </div>
 
+        <div id="stgChartColorsAnchor"></div>
+
+        <div class="stg-group-label">WORKSPACE</div>
         <div class="tv-menu-list">
           <button type="button" class="tv-list-row" data-jump-nav="watchlist">
-            <span class="tv-row-left">▤ Watchlist</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span>Watchlist</span>
+            </span>
             <span class="tv-chevron">›</span>
           </button>
           <button type="button" class="tv-list-row" id="settingsChartJumpBtn">
-            <span class="tv-row-left">∿ Chart</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>Chart</span>
+            </span>
             <span class="tv-chevron">›</span>
           </button>
         </div>
 
+        <div class="stg-group-label">PREFERENCES</div>
         <div class="tv-menu-list">
           <div class="tv-list-row">
-            <span class="tv-row-left">🔔 Push-notifications</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span>Push Notifications</span>
+            </span>
             <label class="tv-toggle">
               <input type="checkbox" id="pushNotifToggle" checked />
               <span class="tv-toggle-slider"></span>
             </label>
           </div>
           <div class="tv-list-row" id="settingLangRow">
-            <span class="tv-row-left">🌐 Language</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span>Language</span>
+            </span>
             <span class="tv-row-right">English ›</span>
           </div>
         </div>
 
+        <div class="stg-group-label">ACCOUNT</div>
         <div class="tv-menu-list">
           <button type="button" class="tv-list-row" id="contactInfoRow">
-            <span class="tv-row-left">✉ Contact information</span>
+            <span class="tv-row-left">
+              <svg class="stg-ico" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+              <span>Contact Information</span>
+            </span>
             <span class="tv-chevron">›</span>
           </button>
         </div>
 
         <button type="button" class="tv-signout-row" id="deleteAccountBtn">
-          <span>👤✕ Delete account</span>
+          <svg class="stg-ico" viewBox="0 0 24 24" style="stroke:currentColor;"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+          <span>Delete Account</span>
         </button>
       </div>
     </section>
@@ -890,10 +918,11 @@
     </div>
   </div>
 
-  <!-- 7. TradingView Indicators Modal -->
-  <div class="modal-backdrop" id="indModal">
-    <div class="tv-modal tv-ind-modal">
-      <div class="modal-head">
+  <!-- 7. TradingView Indicators Bottom Sheet -->
+  <div class="sheet-backdrop" id="indModal">
+    <div class="tv-sheet">
+      <div class="sheet-grabber"></div>
+      <div class="sheet-head">
         <span>Indicators &amp; Studies</span>
         <div style="display:flex;align-items:center;gap:6px;">
           <button type="button" class="obj-btn" id="clearAllIndBtn">Clear All</button>
@@ -903,15 +932,15 @@
       <div class="modal-search">
         <input type="text" id="indSearchInput" placeholder="Search EMA, SMA, Bollinger, VWAP, PSAR, RSI, MACD..." />
       </div>
-      <div class="tv-ind-cat-pills" id="indCatPills">
-        <button type="button" class="sym-cat-pill active" data-indcat="ALL">All</button>
-        <button type="button" class="sym-cat-pill" data-indcat="Trend">Trend</button>
-        <button type="button" class="sym-cat-pill" data-indcat="Volatility">Volatility</button>
-        <button type="button" class="sym-cat-pill" data-indcat="Momentum">Momentum</button>
-        <button type="button" class="sym-cat-pill" data-indcat="Volume">Volume</button>
+      <div class="sheet-tabs" id="indCatPills">
+        <button type="button" class="stab active" data-indcat="ALL">All</button>
+        <button type="button" class="stab" data-indcat="Trend">Trend</button>
+        <button type="button" class="stab" data-indcat="Volatility">Volatility</button>
+        <button type="button" class="stab" data-indcat="Momentum">Momentum</button>
+        <button type="button" class="stab" data-indcat="Volume">Volume</button>
       </div>
       <div class="ind-active-strip" id="indActiveStrip"></div>
-      <div class="modal-body" id="indModalList"></div>
+      <div class="sheet-grid-body" id="indModalList"></div>
     </div>
   </div>
 
