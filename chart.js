@@ -3561,3 +3561,409 @@
 
   window.SuperChartPane = SuperChartPane;
 })();
+/* ============================================================================
+   MT5 REAL-TIME BROKER CHART & SUB-SECOND TICK FEED OVERRIDE
+   (Supports both MetaApi Cloud & Local/VPS Windows MT5 Python Bridge)
+   ============================================================================ */
+(function () {
+  'use strict';
+
+  if (typeof SuperChartPane === 'undefined' || typeof TVStore === 'undefined') return;
+
+  const METAAPI_REGIONS = ['new-york', 'london', 'singapore', 'vint-hill', 'tokyo'];
+  const brokerSymbolCache = new Map();
+  let resolvedMetaApiRegion = null;
+
+  function tfSecToMetaApi(tfSec) {
+    const map = {
+      '60': '1m',
+      '180': '3m',
+      '300': '5m',
+      '900': '15m',
+      '1800': '30m',
+      '3600': '1h',
+      '7200': '2h',
+      '14400': '4h',
+      '43200': '12h',
+      '86400': '1d',
+      '604800': '1w',
+      '2592000': '1mn'
+    };
+    return map[String(tfSec)] || '1m';
+  }
+
+  function isMt5FeedReady() {
+    const mt5 = TVStore.mt5;
+    if (!mt5 || !mt5.connected) return false;
+    const mode = mt5.mode || 'metaapi';
+    if (mode === 'bridge') {
+      return Boolean((mt5.bridgeUrl || '').trim());
+    }
+    return Boolean((mt5.metaApiToken || '').trim() && (mt5.metaApiAccountId || '').trim());
+  }
+
+  async function fetchJsonFast(url, headers = {}, timeoutMs = 4500) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { headers, cache: 'no-store', signal: ctrl.signal });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (_) {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function getMetaApiRegionAndSymbol(baseSym) {
+    const mt5 = TVStore.mt5;
+    const token = (mt5.metaApiToken || '').trim();
+    const accId = (mt5.metaApiAccountId || '').trim();
+    const headers = { 'auth-token': token, 'Accept': 'application/json' };
+
+    if (!resolvedMetaApiRegion) {
+      if (mt5.region) {
+        resolvedMetaApiRegion = mt5.region;
+      } else {
+        for (const reg of METAAPI_REGIONS) {
+          const probe = await fetchJsonFast(
+            `https://mt-client-api-v1.${reg}.agiliumtrade.ai/users/current/accounts/${accId}/account-information`,
+            headers,
+            3500
+          );
+          if (probe && (probe.login || probe.balance !== undefined)) {
+            resolvedMetaApiRegion = reg;
+            mt5.region = reg;
+            break;
+          }
+        }
+      }
+    }
+
+    const region = resolvedMetaApiRegion || 'new-york';
+    const clean = String(baseSym || '').trim().toUpperCase();
+    const cacheKey = `${accId}:${clean}`;
+    if (brokerSymbolCache.has(cacheKey)) {
+      return { region, brokerSym: brokerSymbolCache.get(cacheKey) };
+    }
+
+    const symList = await fetchJsonFast(
+      `https://mt-client-api-v1.${region}.agiliumtrade.ai/users/current/accounts/${accId}/symbols`,
+      headers,
+      4000
+    );
+
+    if (Array.isArray(symList) && symList.length) {
+      const exact = symList.find(s => String(s).toUpperCase() === clean);
+      if (exact) {
+        brokerSymbolCache.set(cacheKey, exact);
+        return { region, brokerSym: exact };
+      }
+      const prefixed = symList.find(s => String(s).toUpperCase().startsWith(clean));
+      if (prefixed) {
+        brokerSymbolCache.set(cacheKey, prefixed);
+        return { region, brokerSym: prefixed };
+      }
+      if (clean === 'XAUUSD') {
+        const goldAlt = symList.find(s => /^GOLD/i.test(String(s)));
+        if (goldAlt) {
+          brokerSymbolCache.set(cacheKey, goldAlt);
+          return { region, brokerSym: goldAlt };
+        }
+      }
+    }
+
+    brokerSymbolCache.set(cacheKey, clean);
+    return { region, brokerSym: clean };
+  }
+
+  async function fetchMt5HistoricalBars(sym, tfSec, limit = 300) {
+    const mt5 = TVStore.mt5;
+    const mode = mt5.mode || 'metaapi';
+
+    if (mode === 'bridge') {
+      const baseUrl = String(mt5.bridgeUrl || '').trim().replace(/\/+$/, '');
+      if (!baseUrl) return null;
+      const data = await fetchJsonFast(
+        `${baseUrl}/candles?symbol=${encodeURIComponent(sym)}&tf=${encodeURIComponent(tfSec)}&count=${limit}`,
+        {},
+        5000
+      );
+      const rawBars = Array.isArray(data?.bars) ? data.bars : (Array.isArray(data) ? data : null);
+      if (!rawBars || !rawBars.length) return null;
+      return rawBars
+        .map(b => ({
+          time: Number(b.time),
+          open: Number(b.open),
+          high: Number(b.high),
+          low: Number(b.low),
+          close: Number(b.close),
+          volume: Number(b.volume || b.tick_volume || 0)
+        }))
+        .filter(b => isFinite(b.time) && isFinite(b.close) && b.close > 0)
+        .sort((a, b) => a.time - b.time);
+    }
+
+    const token = (mt5.metaApiToken || '').trim();
+    const accId = (mt5.metaApiAccountId || '').trim();
+    const headers = { 'auth-token': token, 'Accept': 'application/json' };
+    const { region, brokerSym } = await getMetaApiRegionAndSymbol(sym);
+    const tfStr = tfSecToMetaApi(tfSec);
+
+    const url = `https://mt-market-data-client-api-v1.${region}.agiliumtrade.ai/users/current/accounts/${accId}/historical-market-data/symbols/${encodeURIComponent(brokerSym)}/timeframes/${tfStr}/candles?limit=${limit}`;
+    const raw = await fetchJsonFast(url, headers, 6000);
+    if (!Array.isArray(raw) || !raw.length) return null;
+
+    const bars = raw
+      .map(c => {
+        const ts = typeof c.time === 'number'
+          ? (c.time > 1e11 ? Math.floor(c.time / 1000) : c.time)
+          : Math.floor(new Date(c.time).getTime() / 1000);
+        return {
+          time: ts,
+          open: Number(c.open),
+          high: Number(c.high),
+          low: Number(c.low),
+          close: Number(c.close),
+          volume: Number(c.tickVolume || c.volume || 0)
+        };
+      })
+      .filter(b => isFinite(b.time) && b.time > 0 && isFinite(b.close) && b.close > 0)
+      .sort((a, b) => a.time - b.time);
+
+    const dedup = [];
+    for (const b of bars) {
+      if (dedup.length && dedup[dedup.length - 1].time === b.time) {
+        dedup[dedup.length - 1] = b;
+      } else {
+        dedup.push(b);
+      }
+    }
+    return dedup.length ? dedup : null;
+  }
+
+  async function fetchMt5LiveTick(sym) {
+    const mt5 = TVStore.mt5;
+    const mode = mt5.mode || 'metaapi';
+
+    if (mode === 'bridge') {
+      const baseUrl = String(mt5.bridgeUrl || '').trim().replace(/\/+$/, '');
+      if (!baseUrl) return null;
+      const t = await fetchJsonFast(`${baseUrl}/tick?symbol=${encodeURIComponent(sym)}`, {}, 2000);
+      const bid = Number(t?.bid ?? t?.last ?? 0);
+      const ask = Number(t?.ask ?? bid);
+      if (bid > 0) {
+        return { bid, ask, time: Number(t?.time || Math.floor(Date.now() / 1000)) };
+      }
+      return null;
+    }
+
+    const token = (mt5.metaApiToken || '').trim();
+    const accId = (mt5.metaApiAccountId || '').trim();
+    const headers = { 'auth-token': token, 'Accept': 'application/json' };
+    const { region, brokerSym } = await getMetaApiRegionAndSymbol(sym);
+
+    const p = await fetchJsonFast(
+      `https://mt-client-api-v1.${region}.agiliumtrade.ai/users/current/accounts/${accId}/symbols/${encodeURIComponent(brokerSym)}/current-price`,
+      headers,
+      2500
+    );
+    const bid = Number(p?.bid ?? 0);
+    const ask = Number(p?.ask ?? bid);
+    if (bid > 0) {
+      const ts = p?.time ? Math.floor(new Date(p.time).getTime() / 1000) : Math.floor(Date.now() / 1000);
+      return { bid, ask, time: isFinite(ts) && ts > 0 ? ts : Math.floor(Date.now() / 1000) };
+    }
+    return null;
+  }
+
+  function applyMt5TickToPane(pane, tick) {
+    if (!pane || !tick || !(tick.bid > 0)) return;
+    const bid = tick.bid;
+    pane.lastBid = bid;
+    pane.lastAsk = tick.ask || bid;
+
+    const cleanSym = String(pane.sym || '').toUpperCase();
+    const prevQ = TVStore.quotes[cleanSym] || { open: bid, high: bid, low: bid };
+    TVStore.quotes[cleanSym] = {
+      open: prevQ.open || bid,
+      high: Math.max(prevQ.high || bid, bid),
+      low: Math.min(prevQ.low || bid, bid),
+      prevLast: prevQ.last || bid,
+      last: bid
+    };
+
+    if (pane.replayActive) return;
+    if (!Array.isArray(pane.bars) || !pane.bars.length) return;
+
+    const tfSec = Math.max(60, Number(pane.tf) || 60);
+    const bucketTime = Math.floor(tick.time / tfSec) * tfSec;
+    const lastBar = pane.bars[pane.bars.length - 1];
+
+    if (bucketTime > lastBar.time) {
+      const newBar = {
+        time: bucketTime,
+        open: bid,
+        high: bid,
+        low: bid,
+        close: bid,
+        volume: 1
+      };
+      pane.bars.push(newBar);
+      if (Array.isArray(pane.fullBars)) pane.fullBars.push({ ...newBar });
+    } else {
+      lastBar.close = bid;
+      if (bid > lastBar.high) lastBar.high = bid;
+      if (bid < lastBar.low) lastBar.low = bid;
+      lastBar.volume = (lastBar.volume || 0) + 1;
+      if (Array.isArray(pane.fullBars) && pane.fullBars.length) {
+        const fb = pane.fullBars[pane.fullBars.length - 1];
+        fb.close = lastBar.close;
+        fb.high = lastBar.high;
+        fb.low = lastBar.low;
+      }
+    }
+
+    const activeBar = pane.bars[pane.bars.length - 1];
+    try {
+      if (pane.series && typeof pane.series.update === 'function') {
+        if (pane.chartStyle === 'line' || pane.chartStyle === 'area' || pane.chartStyle === 'baseline') {
+          pane.series.update({ time: activeBar.time, value: activeBar.close });
+        } else if (pane.chartStyle === 'heikin') {
+          pane.applySeriesStyle?.();
+        } else {
+          pane.series.update(activeBar);
+        }
+      }
+    } catch (_) {
+      pane.applySeriesStyle?.();
+    }
+
+    if (typeof pane.updateOhlcHud === 'function') pane.updateOhlcHud(activeBar);
+    if (typeof pane.updatePriceLine === 'function') pane.updatePriceLine(bid);
+    pane.scheduleOverlayDraw?.();
+    window.TVUI?.checkAndTriggerPriceAlerts?.();
+  }
+
+  const origStartFeed = SuperChartPane.prototype.startFeed;
+
+  SuperChartPane.prototype.stopMt5LiveFeed = function () {
+    if (this._mt5TickTimer) {
+      clearInterval(this._mt5TickTimer);
+      this._mt5TickTimer = null;
+    }
+    this._mt5TickBusy = false;
+  };
+
+  SuperChartPane.prototype.startFeed = async function (reset = false) {
+    this.stopMt5LiveFeed();
+
+    if (!isMt5FeedReady()) {
+      return origStartFeed.call(this, reset);
+    }
+
+    const sym = String(this.sym || 'XAUUSD').toUpperCase();
+    const tf = String(this.tf || '60');
+    const reqToken = (this._mt5FeedToken = (this._mt5FeedToken || 0) + 1);
+
+    if (this.ws) {
+      try { this.ws.close(); } catch (_) {}
+      this.ws = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+
+    const mt5Bars = await fetchMt5HistoricalBars(sym, tf, 350);
+    if (reqToken !== this._mt5FeedToken) return;
+
+    if (!mt5Bars || !mt5Bars.length) {
+      return origStartFeed.call(this, reset);
+    }
+
+    this.bars = mt5Bars;
+    this.fullBars = mt5Bars.map(b => ({ ...b }));
+    const last = mt5Bars[mt5Bars.length - 1];
+    this.lastBid = last.close;
+
+    TVStore.quotes[sym] = {
+      open: mt5Bars[0].open,
+      high: Math.max(...mt5Bars.slice(-50).map(x => x.high)),
+      low: Math.min(...mt5Bars.slice(-50).map(x => x.low)),
+      prevLast: last.close,
+      last: last.close
+    };
+
+    if (typeof this.applySeriesStyle === 'function') {
+      this.applySeriesStyle();
+    } else if (this.series && typeof this.series.setData === 'function') {
+      this.series.setData(this.bars);
+    }
+
+    if (reset) {
+      this.chart?.timeScale()?.fitContent();
+    }
+
+    if (TVStore.selectedPaneIdx === this.id) {
+      const descEl = document.getElementById('topSymDesc');
+      const meta = TVStore.getSymMeta(sym);
+      if (descEl) {
+        descEl.textContent = `${meta.desc} · MT5 LIVE`;
+      }
+    }
+
+    this.scheduleOverlayDraw?.();
+
+    const pollIntervalMs = (TVStore.mt5.mode || 'metaapi') === 'bridge' ? 300 : 450;
+    this._mt5TickTimer = setInterval(async () => {
+      if (reqToken !== this._mt5FeedToken || this.el.classList.contains('hidden')) return;
+      if (!isMt5FeedReady()) {
+        this.stopMt5LiveFeed();
+        origStartFeed.call(this, false);
+        return;
+      }
+      if (this._mt5TickBusy) return;
+      this._mt5TickBusy = true;
+      try {
+        const tick = await fetchMt5LiveTick(sym);
+        if (reqToken === this._mt5FeedToken && tick) {
+          applyMt5TickToPane(this, tick);
+        }
+      } finally {
+        this._mt5TickBusy = false;
+      }
+    }, pollIntervalMs);
+  };
+
+  if (typeof MT5Engine !== 'undefined' && !MT5Engine._realChartHooked) {
+    const origConnect = MT5Engine.connectAccount?.bind(MT5Engine);
+    if (origConnect) {
+      MT5Engine.connectAccount = async function (...args) {
+        resolvedMetaApiRegion = null;
+        brokerSymbolCache.clear();
+        const res = await origConnect(...args);
+        (TVStore.panes || []).forEach(p => {
+          if (p && !p.el.classList.contains('hidden')) p.startFeed(true);
+        });
+        return res;
+      };
+    }
+
+    const origDisconnect = MT5Engine.disconnectAccount?.bind(MT5Engine);
+    if (origDisconnect) {
+      MT5Engine.disconnectAccount = function (...args) {
+        resolvedMetaApiRegion = null;
+        brokerSymbolCache.clear();
+        const res = origDisconnect(...args);
+        (TVStore.panes || []).forEach(p => {
+          p.stopMt5LiveFeed?.();
+          if (p && !p.el.classList.contains('hidden')) p.startFeed(true);
+        });
+        return res;
+      };
+    }
+    MT5Engine._realChartHooked = true;
+  }
+})();
