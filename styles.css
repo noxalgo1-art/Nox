@@ -2189,3 +2189,78 @@ body.theme-dark #view-about strong {
   margin: 6px auto 6px;
   background: linear-gradient(90deg, transparent, var(--text-muted), transparent);
 }
+/* ================= COMPACT TOOL TEMPLATES & MULTI-TF DOT ================= */
+#toolTemplatesPopover {
+  padding: 4px 0 !important;
+  gap: 0 !important;
+}
+
+#toolTemplatesPopover #toolTplHeaderTitle {
+  padding: 5px 10px 4px !important;
+  margin: 0 !important;
+  font-size: 10.5px !important;
+  line-height: 1.2 !important;
+}
+
+#toolTemplatesPopover hr,
+#toolTemplatesPopover .tpl-divider {
+  margin: 3px 0 !important;
+  border-top: 1px solid var(--border-col, #262626) !important;
+}
+
+#toolTemplatesPopover #openSaveToolTplPromptBtn,
+#toolTemplatesPopover #openSavePerTfTplBtn,
+#toolTemplatesPopover #resetToolToDefaultBtn {
+  padding: 5px 10px !important;
+  margin: 0 !important;
+  min-height: 28px !important;
+  font-size: 12.5px !important;
+  line-height: 1.2 !important;
+}
+
+#toolTemplatesList {
+  display: flex;
+  flex-direction: column;
+  gap: 1px !important;
+  padding: 2px 0 !important;
+}
+
+#toolTemplatesList .tool-tpl-item {
+  padding: 3px 10px !important;
+  margin: 0 !important;
+  min-height: 28px !important;
+  gap: 6px !important;
+}
+
+.tpl-multi-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-primary, #131313);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.pertf-pill-btn {
+  padding: 6px 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 8px;
+  border: 1px solid var(--border-col, #262626);
+  background: var(--bg-elevated, rgba(120, 123, 134, 0.08));
+  color: var(--text-primary);
+  text-align: center;
+  cursor: pointer;
+}
+
+.pertf-pill-btn.on {
+  background: #000000;
+  color: #FFFFFF;
+  border-color: #000000;
+}
+
+body.theme-dark .pertf-pill-btn.on {
+  background: #FFFFFF;
+  color: #000000;
+  border-color: #FFFFFF;
+}
