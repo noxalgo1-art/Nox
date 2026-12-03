@@ -2,7 +2,8 @@
    APP.JS — Supercharts Controller, Bull/Bear Wick & Chart Background Color
             Settings, Line Angle Snap Button (0°/45°/90°/135°/180°/225°/270°/315°),
             Quick Lock Button Before Settings Icon in Tool Settings Bar,
-            Timeframe-Aware Tool Templates Visibility Filter,
+            Timeframe-Aware Tool Templates + Save Per Timeframe Batch Creator +
+            Multi-TF Dot Indicator + Compact Template Spacing,
             Long-Press Movable Tool Settings & Color Palette (Persistent Save),
             Account & Profile Detail Modal (Login Info, Edit Name & Gallery Photo),
             Password Reset + Guest Mode + Verified Gmail & Google Sign-In,
@@ -1069,7 +1070,6 @@
     if (toolPlaceText) toolPlaceText.textContent = 'Move line & tap to set Price Alert';
     toolPlaceBanner?.classList.remove('hidden');
   }
-
   function ensureNotificationsManagerModal() {
     let modal = document.getElementById('notificationsManagerModal');
     if (modal) return modal;
@@ -1925,6 +1925,7 @@
   }
 
   ensureTwelveDataApiKeyMenuUI();
+
   const settingThemeRow = document.getElementById('settingThemeRow');
   if (settingThemeRow) settingThemeRow.onclick = () => { applyTheme(TVStore.theme, true, false); switchBottomNav('theme-picker'); };
   const backFromThemeBtn = document.getElementById('backFromThemeBtn');
@@ -3353,12 +3354,20 @@
   let pendingTemplateToolType = null;
   let currentTplMenuToolType = 'trend';
 
+  const TEMPLATE_TF_LIST = ['60', '180', '300', '900', '1800', '3600', '7200', '14400', '43200', '86400', '604800', '2592000'];
+
   function isTemplateVisibleOnTf(snap, tfSec) {
     if (!snap || typeof snap !== 'object') return false;
     if (snap.visibleAllTfs === false && Array.isArray(snap.visibleTfs)) {
       return snap.visibleTfs.map(String).includes(String(tfSec));
     }
     return true;
+  }
+
+  function isTemplateMultiTf(snap) {
+    if (!snap || typeof snap !== 'object') return false;
+    if (snap.visibleAllTfs !== false) return true;
+    return Array.isArray(snap.visibleTfs) && snap.visibleTfs.length >= 3;
   }
 
   function getToolStyleSnapshot(d) {
@@ -3457,6 +3466,182 @@
     } catch (_) {}
   }
 
+  function ensureSavePerTfTemplateModal() {
+    let modal = document.getElementById('savePerTfTemplateModal');
+    if (modal) return modal;
+
+    modal = document.createElement('div');
+    modal.id = 'savePerTfTemplateModal';
+    modal.className = 'modal-backdrop';
+    modal.style.zIndex = '10025';
+    modal.innerHTML = `
+      <div class="modal-card" style="max-width:360px;width:92%;padding:14px;border-radius:14px;background:var(--bg-card, #131313);color:var(--text-primary, #FFFFFF);border:1px solid var(--border-col, #262626);box-shadow:0 16px 38px rgba(0,0,0,0.5);display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border-col, #262626);">
+          <strong style="font-size:14px;">Save Template per Timeframe</strong>
+          <button type="button" class="obj-btn" id="perTfTplCloseBtn" style="padding:3px 8px;">✕</button>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:4px;">
+          <label for="perTfTplNameInput" style="font-size:11px;font-weight:700;color:var(--text-muted);">Template Base Name</label>
+          <input type="text" id="perTfTplNameInput" class="mt5-input-full" placeholder="e.g. Scalp Setup" style="padding:7px 10px;font-size:12px;" />
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span style="font-size:11px;font-weight:700;color:var(--text-muted);">Select Timeframes</span>
+          <div style="display:flex;gap:4px;">
+            <button type="button" class="obj-btn" id="perTfSelectAllBtn" style="padding:2px 7px;font-size:10px;">All</button>
+            <button type="button" class="obj-btn" id="perTfSelectIntradayBtn" style="padding:2px 7px;font-size:10px;">1m–4h</button>
+            <button type="button" class="obj-btn" id="perTfClearAllBtn" style="padding:2px 7px;font-size:10px;">Clear</button>
+          </div>
+        </div>
+
+        <div id="perTfPillsGrid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
+          ${TEMPLATE_TF_LIST.map(sec => `
+            <button type="button" class="pertf-pill-btn" data-pertf-sec="${sec}">${TVStore.getTfLabel(sec)}</button>
+          `).join('')}
+        </div>
+
+        <div style="font-size:11px;color:var(--text-muted);line-height:1.35;">
+          Har selected timeframe ke liye ek alag template save hoga (e.g. <strong>Name (5m)</strong>, <strong>Name (15m)</strong>) aur sirf usi timeframe mein dikhega.
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:2px;">
+          <button type="button" class="obj-btn" id="perTfTplCancelBtn" style="padding:6px 12px;">Cancel</button>
+          <button type="button" class="auth-primary-btn" id="confirmSavePerTfTplBtn" style="padding:6px 14px;width:auto;background:#000000;color:#FFFFFF;border:1px solid #262626;">Save Templates</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    const closeModal = () => {
+      modal.classList.remove('open');
+      pendingTemplateSnapshot = null;
+      pendingTemplateToolType = null;
+    };
+
+    document.getElementById('perTfTplCloseBtn')?.addEventListener('click', closeModal);
+    document.getElementById('perTfTplCancelBtn')?.addEventListener('click', closeModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    const grid = document.getElementById('perTfPillsGrid');
+    grid?.querySelectorAll('[data-pertf-sec]').forEach(btn => {
+      btn.onclick = () => btn.classList.toggle('on');
+    });
+
+    document.getElementById('perTfSelectAllBtn')?.addEventListener('click', () => {
+      grid?.querySelectorAll('[data-pertf-sec]').forEach(btn => btn.classList.add('on'));
+    });
+
+    document.getElementById('perTfSelectIntradayBtn')?.addEventListener('click', () => {
+      const intra = new Set(['60', '180', '300', '900', '1800', '3600', '7200', '14400']);
+      grid?.querySelectorAll('[data-pertf-sec]').forEach(btn => {
+        btn.classList.toggle('on', intra.has(btn.dataset.pertfSec));
+      });
+    });
+
+    document.getElementById('perTfClearAllBtn')?.addEventListener('click', () => {
+      grid?.querySelectorAll('[data-pertf-sec]').forEach(btn => btn.classList.remove('on'));
+    });
+
+    document.getElementById('confirmSavePerTfTplBtn')?.addEventListener('click', () => {
+      const inp = document.getElementById('perTfTplNameInput');
+      const baseName = (inp?.value || '').trim();
+      if (!baseName) {
+        showToast('Enter template name first');
+        inp?.focus();
+        return;
+      }
+      const pickedSecs = [...(grid?.querySelectorAll('[data-pertf-sec].on') || [])].map(b => String(b.dataset.pertfSec));
+      if (!pickedSecs.length) {
+        showToast('Select at least 1 timeframe');
+        return;
+      }
+      if (!pendingTemplateSnapshot || !pendingTemplateToolType) return;
+
+      pickedSecs.forEach(tfSec => {
+        const tfLabel = TVStore.getTfLabel(tfSec);
+        const tplName = `${baseName} (${tfLabel})`;
+        const snapCopy = JSON.parse(JSON.stringify(pendingTemplateSnapshot));
+        snapCopy.visibleAllTfs = false;
+        snapCopy.visibleTfs = [tfSec];
+
+        deletedTemplateTombstones.delete(makeTplTombstoneKey(pendingTemplateToolType, tplName));
+        TVStore.saveTemplateForTool(pendingTemplateToolType, tplName, snapCopy);
+      });
+
+      saveDeletedTombstones(deletedTemplateTombstones);
+      syncToolTemplatesStorageDirectly();
+      closeModal();
+      showToast(`Saved ${pickedSecs.length} timeframe templates`);
+    });
+
+    modal._openForActiveTool = (snap, toolType) => {
+      pendingTemplateSnapshot = snap;
+      pendingTemplateToolType = toolType;
+      const inp = document.getElementById('perTfTplNameInput');
+      if (inp) inp.value = '';
+      const curTf = String(activePane()?.tf || '60');
+      const presetSet = (snap.visibleAllTfs === false && Array.isArray(snap.visibleTfs) && snap.visibleTfs.length)
+        ? new Set(snap.visibleTfs.map(String))
+        : new Set([curTf]);
+      grid?.querySelectorAll('[data-pertf-sec]').forEach(btn => {
+        btn.classList.toggle('on', presetSet.has(btn.dataset.pertfSec));
+      });
+      modal.classList.add('open');
+      setTimeout(() => inp?.focus(), 40);
+    };
+
+    return modal;
+  }
+
+  function ensureCompactTemplatePopoverUI() {
+    if (!toolTplPopover) return;
+    toolTplPopover.style.padding = '4px 0';
+    toolTplPopover.style.gap = '0';
+
+    const saveAsBtn = document.getElementById('openSaveToolTplPromptBtn');
+    if (saveAsBtn && !document.getElementById('openSavePerTfTplBtn')) {
+      const perTfBtn = document.createElement('button');
+      perTfBtn.type = 'button';
+      perTfBtn.id = 'openSavePerTfTplBtn';
+      perTfBtn.className = saveAsBtn.className || 'tpl-action-btn';
+      perTfBtn.textContent = 'Save per Timeframe...';
+      perTfBtn.onclick = (e) => {
+        e.stopPropagation();
+        const p = activePane();
+        const d = p.drawings.find(x => x.id === p.selectedDrawingId);
+        if (!d) return;
+
+        const snap = getToolStyleSnapshot(d);
+        const editModal = document.getElementById('drawingEditModal');
+        if (editModal && editModal.classList.contains('open')) {
+          const visAll = !!document.getElementById('deVisAllChk')?.checked;
+          snap.visibleAllTfs = visAll;
+          snap.visibleTfs = visAll
+            ? null
+            : [...editModal.querySelectorAll('#deVisTfGrid input[data-vistf]:checked')].map(cb => String(cb.dataset.vistf));
+        }
+
+        toolTplPopover.classList.remove('open');
+        const m = ensureSavePerTfTemplateModal();
+        m._openForActiveTool?.(snap, d.type);
+      };
+      saveAsBtn.parentNode?.insertBefore(perTfBtn, saveAsBtn.nextSibling);
+    }
+
+    toolTplPopover.querySelectorAll('hr').forEach(hr => {
+      hr.style.margin = '3px 0';
+    });
+    ['openSaveToolTplPromptBtn', 'openSavePerTfTplBtn', 'resetToolToDefaultBtn'].forEach(id => {
+      const b = document.getElementById(id);
+      if (b) {
+        b.style.padding = '5px 10px';
+        b.style.margin = '0';
+        b.style.minHeight = '28px';
+      }
+    });
+  }
+
   function moveTemplatePosition(toolType, tplName, delta) {
     purgeDeletedFromStore();
     const map = TVStore.toolTemplates[toolType];
@@ -3526,9 +3711,13 @@
 
   function renderToolTemplatesPopover() {
     purgeDeletedFromStore();
+    ensureCompactTemplatePopoverUI();
     const listEl = document.getElementById('toolTemplatesList');
     const headEl = document.getElementById('toolTplHeaderTitle');
     if (!listEl) return;
+    listEl.style.gap = '1px';
+    listEl.style.padding = '2px 0';
+
     const p = activePane();
     const curTf = String(p?.tf || '60');
     const d = p.drawings.find(x => x.id === p.selectedDrawingId);
@@ -3548,15 +3737,19 @@
       const emptyMsg = allSavedNames.length
         ? `No ${meta ? meta.name : toolType} templates for ${tfLabel}`
         : `No ${meta ? meta.name : toolType} templates`;
-      listEl.innerHTML = `<div style="padding:10px;color:var(--text-muted);text-align:center;font-size:11px;">${emptyMsg}</div>`;
+      listEl.innerHTML = `<div style="padding:7px 10px;color:var(--text-muted);text-align:center;font-size:11px;">${emptyMsg}</div>`;
       return;
     }
 
     listEl.innerHTML = names.map((name, index) => {
       const enc = encodeURIComponent(name);
+      const showDot = isTemplateMultiTf(tplMap[name]);
       return `
-        <div class="tool-tpl-item" data-tpl-name="${enc}">
-          <span class="tpl-tap-name" data-apply-ttpl="${enc}" style="flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;padding:4px 0;">${name}</span>
+        <div class="tool-tpl-item" data-tpl-name="${enc}" style="padding:3px 10px;min-height:28px;margin:0;">
+          <span class="tpl-tap-name" data-apply-ttpl="${enc}" style="flex:1;display:flex;align-items:center;gap:6px;font-weight:600;overflow:hidden;cursor:pointer;padding:2px 0;min-width:0;">
+            ${showDot ? '<span class="tpl-multi-dot" title="3+ Timeframes"></span>' : ''}
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${name}</span>
+          </span>
           <div style="display:flex;gap:3px;align-items:center;flex-shrink:0;">
             <button type="button" class="obj-btn" data-move-ttpl="${enc}" data-delta="-1" ${index === 0 ? 'disabled style="padding:2px 6px;font-size:11px;opacity:0.35;"' : 'style="padding:2px 6px;font-size:11px;"'} title="Move Up">↑</button>
             <button type="button" class="obj-btn" data-move-ttpl="${enc}" data-delta="1" ${index === names.length - 1 ? 'disabled style="padding:2px 6px;font-size:11px;opacity:0.35;"' : 'style="padding:2px 6px;font-size:11px;"'} title="Move Down">↓</button>
@@ -5587,7 +5780,7 @@
     if (!e.target.closest('#tvColorPalettePopover, .cp-cell, .smooth-opacity-slider, .tv-swatch-btn, #objStrokeColorBtn, #objFillColorBtn, #deLineColorBtn, #deFillColorBtn, #deTextColorBtn, #dePosTpColorBtn, #dePosSlColorBtn, #deVpPocColorBtn, #stgBullCandleColorBtn, #stgBearCandleColorBtn, #stgBullWickColorBtn, #stgBearWickColorBtn, #stgChartBgColorBtn')) {
       if (palettePopover?.classList.contains('open')) closePalettePopoverCleanly();
     }
-    if (!e.target.closest('#toolTemplatesPopover, #objTemplatesBtn, #deBottomDotsBtn, [data-del-ttpl], [data-move-ttpl], .tool-tpl-item')) toolTplPopover?.classList.remove('open');
+    if (!e.target.closest('#toolTemplatesPopover, #objTemplatesBtn, #deBottomDotsBtn, [data-del-ttpl], [data-move-ttpl], .tool-tpl-item, #openSavePerTfTplBtn')) toolTplPopover?.classList.remove('open');
   });
 
   window.addEventListener('keydown', (e) => {
